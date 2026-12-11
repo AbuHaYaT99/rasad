@@ -85,7 +85,14 @@ textarea.inp{min-height:96px;resize:vertical}
 .sec{display:flex;align-items:center;gap:8px;margin:18px 0 8px;font-weight:800;color:var(--primary);font-size:1.05em}
 .sec::before{content:"";width:5px;height:22px;border-radius:3px;background:var(--accent)}
 .err{color:var(--danger);font-size:.85em;margin-top:-8px;margin-bottom:10px;font-weight:700}
-.hint{color:var(--muted);font-size:.85em;margin:-6px 0 10px}
+.hint{color:var(--muted);font-size:.85em;margin:4px 0 10px;line-height:1.5}
+/* داخل حقل الإدخال وحده يُسحب الشرح قليلاً ليلتصق بالحقل */
+label.field .hint{margin:4px 0 0}
+/* زر يفتح منتقي الملفات بدل عنصر المتصفح الافتراضي */
+.filebtn{display:block;width:100%;padding:16px;border:2px dashed #9BB3A5;border-radius:16px;
+  background:#fff;color:var(--primary);font-weight:800;font-size:1.02em;text-align:center;cursor:pointer}
+.filebtn:active{background:#F1F6F3}
+.fname{margin-top:8px;font-size:.9em;color:var(--muted);word-break:break-all}
 
 /* ======= الأزرار ======= */
 .btn{

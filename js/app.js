@@ -927,11 +927,14 @@ async function dataScreen(){
       <b>نسختي</b>
       <div class="hint">عجلات: ${visits.length} • توصيات: ${(await DB.all('watch')).length} • حصص وتعهدات: ${(await DB.all('quota')).length}</div>
       <button class="btn sm" id="exp" style="margin-top:8px">حفظ نسخة في ملف</button>
+      <div class="fname" id="ename"></div>
     </div>
     <div class="card">
       <b>استلام نسخة</b>
-      <div class="hint">تُضاف السجلات الجديدة ولا تُحذف سجلاتك.</div>
-      <input type="file" id="imp" accept="application/json,.json" style="margin-top:8px" />
+      <div class="hint">اختر ملف النسخة الذي وصلك. تُضاف السجلات الجديدة ولا تُحذف سجلاتك.</div>
+      <input type="file" id="imp" hidden />
+      <button class="filebtn" id="pick">📂 اختر ملف النسخة</button>
+      <div class="fname" id="fname"></div>
     </div>`, 'var(--tile-data)');
 
   $('#exp').onclick = async () => {
@@ -943,16 +946,19 @@ async function dataScreen(){
       quota: await DB.all('quota'),
     };
     const blob = new Blob([JSON.stringify(data)], {type:'application/json'});
-    const name = `rasd-${data.checkpoint || 'نسخة'}-${new Date().toISOString().slice(0,10)}.json`;
+    const name = `rasd-${new Date().toISOString().slice(0,10)}.json`;
     const file = new File([blob], name, {type:'application/json'});
     if (navigator.canShare?.({files:[file]})) { navigator.share({files:[file], title:'نسخة راصد'}).catch(()=>{}); return; }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    $('#ename').innerHTML = '✔ حُفظ الملف: <bdi dir="ltr">' + esc(name) + '</bdi>';
     toast('حُفظت النسخة');
   };
+  $('#pick').onclick = () => $('#imp').click();
   $('#imp').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
+    $('#fname').innerHTML = 'الملف: <bdi dir="ltr">' + esc(f.name) + '</bdi>';
     try{
       const d = JSON.parse(await f.text());
       if (d.app !== 'rasd') throw new Error('ملف غير صالح');
@@ -964,9 +970,13 @@ async function dataScreen(){
       }
       for (const w of (d.watch || [])){ delete w.id; await DB.put('watch', w); }
       for (const q of (d.quota || [])){ delete q.id; await DB.put('quota', q); }
+      $('#fname').innerHTML = `✔ <bdi dir="ltr">${esc(f.name)}</bdi><br>` +
+        `أُضيف ${n} سجلاً جديداً من أصل ${(d.visits||[]).length}` +
+        (n === 0 ? '<br>كل سجلات هذا الملف موجودة عندك مسبقاً.' : '');
       toast(`تم استلام ${n} سجلاً`);
-      render();
-    }catch(err){ toast('تعذّرت قراءة الملف'); }
+    }catch(err){
+      $('#fname').textContent = '✗ تعذّرت قراءة الملف — تأكد أنه ملف نسخة من راصد';
+    }
   };
 }
 
