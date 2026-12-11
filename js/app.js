@@ -1,6 +1,6 @@
 /* راصد — نسخة الويب التي تُثبَّت على شاشة الآيفون.
    تعمل بدون إنترنت، وكل البيانات والصور تبقى داخل الهاتف. */
-import {T, DB, visitPattern, $, $$, h, esc, toast, modal, confirmBox, hashPin, newSalt, alarmBeep} from './core.js';
+import {T, DB, visitPattern, $, $$, h, esc, toast, modal, confirmBox, hashPin, newSalt, alarmBeep, shrinkImage} from './core.js';
 import {COLORS, MATERIALS, CAR_TYPES, GOVS} from './lists.js';
 import {readRasd, writeRasd, isRasdZip, isEncrypted, RasdError, APP_KEY} from './rasd.js';
 
@@ -340,8 +340,10 @@ async function registerScreen(pre = {}){
     $('#ph').innerHTML = `<img src="${url}" alt="صورة العجلة" />`;
     $('#ptools').style.display = '';
   };
-  $('#cam').onchange = e => { if (e.target.files[0]) showPhoto(e.target.files[0]); };
-  $('#gal').onchange = e => { if (e.target.files[0]) showPhoto(e.target.files[0]); };
+  // تُصغّر قبل الحفظ: صورة الآيفون 2–4 ميغابايت تملأ الهاتف بسرعة
+  const takePhoto = async f => { if (f) showPhoto(await shrinkImage(f, 1600, 0.88)); };
+  $('#cam').onchange = e => takePhoto(e.target.files[0]);
+  $('#gal').onchange = e => takePhoto(e.target.files[0]);
   $('#bCam').onclick = () => $('#cam').click();
   $('#bGal').onclick = () => $('#gal').click();
   $('#ph').onclick = () => { if (photoBlob) zoomPhoto(photoBlob); else $('#cam').click(); };
@@ -948,7 +950,7 @@ async function dataScreen(){
     <div class="card">
       <b>نسختي</b>
       <div class="hint">عجلات: ${mine.length} • توصيات: ${(await DB.all('watch')).filter(x => !Number(x.source||0)).length} • حصص وتعهدات: ${(await DB.all('quota')).filter(x => !Number(x.source||0)).length}</div>
-      <div class="hint">تُرسل صور العجلات التي عليها توصية بخطورة عالية وحدها.</div>
+      <div class="hint">تُرسل صور كل العجلات مصغّرة، وصور عجلات الخطورة العالية بجودة أعلى.</div>
       <button class="btn sm" id="exp">💾 تجهيز ملف للإرسال</button>
       <button class="btn sm out" id="pdf" style="margin-top:8px">🖨️ تقرير PDF للقراءة والطباعة</button>
       <div class="fname" id="ename"></div>
@@ -1016,12 +1018,15 @@ async function dataScreen(){
         visits,
         watch: (await DB.all('watch')).filter(x => !Number(x.source||0)),
         quota: (await DB.all('quota')).filter(x => !Number(x.source||0)),
-        // الصور تُرسل لعجلات التوصيات ذات الخطورة العالية وحدها،
-        // فيبقى الملف خفيفاً وتصل صورة من يهمّ أمره
+        // تُرسل صور كل العجلات مصغّرة، وعجلات التوصيات ذات
+        // الخطورة العالية بجودة أعلى لأنها الأهم عند التدقيق
         photoOf: async v => {
           if (!Number(v.photo)) return null;
+          const blob = await DB.photo(Number(v.photo));
+          if (!blob) return null;
           const hits = await DB.findWatch(v.number, v.driver);
-          return hits.some(x => Number(x.w.priority) === 1) ? DB.photo(Number(v.photo)) : null;
+          const high = hits.some(x => Number(x.w.priority) === 1);
+          return shrinkImage(blob, high ? 1400 : 1000, high ? 0.80 : 0.62);
         },
       }, APP_KEY, (i, n) => { if (i % 5 === 0 || i === n) say(`جارٍ تجهيز الملف… ${i} من ${n}`); });
 
@@ -1031,8 +1036,7 @@ async function dataScreen(){
       const mb = (blob.size / 1048576).toFixed(1);
       const done = `✔ جُهّز الملف: <bdi dir="ltr">${esc(name)}</bdi><br>` +
         `${visits.length} سجلاً • ${mb} ميغابايت<br>` +
-        (pics ? `مع ${pics} صورة لعجلات الخطورة العالية`
-              : 'بلا صور: لا توجد عجلة عليها توصية بخطورة عالية') +
+        (pics ? `مع ${pics} صورة` : 'بلا صور') +
         '<br>الملف مُشفّر، ويفتحه المستلم برمز دخول تطبيقه هو — بلا كلمة مرور.';
 
       if (navigator.canShare?.({files:[file]})){

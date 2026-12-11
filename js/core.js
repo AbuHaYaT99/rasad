@@ -319,6 +319,39 @@ export function confirmBox(title, msg, okText = 'حذف'){
   });
 }
 
+/* ===================== الصور ===================== */
+
+/**
+ * يصغّر صورة ويعيد ترميزها JPEG: الضلع الأطول [maxSide] وجودة [quality].
+ * صورة الآيفون الأصلية 2–4 ميغابايت، وهذا ينزل بها إلى نحو 80 كيلوبايت
+ * عند 1000/62 مع بقاء رقم اللوحة ووجه السائق واضحين.
+ * يُرجع الأصل كما هو إن تعذّر التصغير، فلا تضيع الصورة أبداً.
+ */
+export function shrinkImage(blob, maxSide, quality){
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try{
+        const big = Math.max(img.naturalWidth, img.naturalHeight) || 1;
+        const r = Math.min(1, maxSide / big);
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(img.naturalWidth * r));
+        cv.height = Math.max(1, Math.round(img.naturalHeight * r));
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        cv.toBlob(out => {
+          URL.revokeObjectURL(url);
+          resolve(out && out.size < blob.size ? out : blob);
+        }, 'image/jpeg', quality);
+      }catch{
+        URL.revokeObjectURL(url); resolve(blob);
+      }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(blob); };
+    img.src = url;
+  });
+}
+
 /* ===================== الرمز السري ===================== */
 export async function hashPin(pin, salt){
   const data = new TextEncoder().encode(salt + '|' + pin);
