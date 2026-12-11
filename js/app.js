@@ -2,7 +2,7 @@
    تعمل بدون إنترنت، وكل البيانات والصور تبقى داخل الهاتف. */
 import {T, DB, visitPattern, $, $$, h, esc, toast, modal, confirmBox, hashPin, newSalt, alarmBeep} from './core.js';
 import {COLORS, MATERIALS, CAR_TYPES, GOVS} from './lists.js';
-import {readRasd, writeRasd, isRasdZip, isEncrypted, RasdError} from './rasd.js';
+import {readRasd, writeRasd, isRasdZip, isEncrypted, RasdError, APP_KEY} from './rasd.js';
 
 const app = $('#app');
 let stack = [];
@@ -1006,9 +1006,6 @@ async function dataScreen(){
   $('#exp').onclick = async () => {
     const visits = await DB.visits('mine');
     if (!visits.length){ toast('لا توجد سجلات في نسختك'); return; }
-    const pw = await askExportPassword(visits.length);
-    if (pw === null) return;
-
     const say = t => { $('#ename').textContent = t; };
     say('جارٍ تجهيز الملف…');
     try{
@@ -1019,7 +1016,7 @@ async function dataScreen(){
         watch: (await DB.all('watch')).filter(x => !Number(x.source||0)),
         quota: (await DB.all('quota')).filter(x => !Number(x.source||0)),
         photoOf: v => Number(v.photo) ? DB.photo(Number(v.photo)) : null,
-      }, pw, (i, n) => { if (i % 5 === 0 || i === n) say(`جارٍ تجهيز الملف… ${i} من ${n}`); });
+      }, APP_KEY, (i, n) => { if (i % 5 === 0 || i === n) say(`جارٍ تجهيز الملف… ${i} من ${n}`); });
 
       const name = `rasd-${new Date().toISOString().slice(0,10)}.rasd`;
       const blob = new Blob([bytes], {type:'application/octet-stream'});
@@ -1028,7 +1025,7 @@ async function dataScreen(){
       const pics = visits.filter(v => Number(v.photo)).length;
       const done = `✔ جُهّز الملف: <bdi dir="ltr">${esc(name)}</bdi><br>` +
         `${visits.length} سجلاً${pics ? ` و${pics} صورة` : ' بلا صور'} • ${mb} ميغابايت` +
-        (pw ? '<br>الملف محمي بكلمة مرور — أخبر المستلم بها في رسالة منفصلة.' : '');
+        '<br>الملف مُشفّر، ويفتحه المستلم برمز دخول تطبيقه هو — بلا كلمة مرور.';
 
       if (navigator.canShare?.({files:[file]})){
         await navigator.share({files:[file], title:'نسخة راصد'}).catch(()=>{});
@@ -1044,28 +1041,6 @@ async function dataScreen(){
       say('✗ تعذّر تجهيز الملف: ' + (err.message || ''));
     }
   };
-
-  /** كلمة مرور اختيارية للملف؛ تُرجع '' لملف بلا تشفير و null عند الإلغاء. */
-  function askExportPassword(count){
-    return new Promise(resolve => {
-      const m = modal(`
-        <h2>كلمة مرور للملف</h2>
-        <div class="hint">سيُجهَّز ملف فيه ${count} سجلاً مع صور العجلات، يفتحه الأندرويد والآيفون.<br>
-          للحماية يُفضّل وضع كلمة مرور، وتُخبر المستلم بها في رسالة منفصلة لا في نفس المحادثة.</div>
-        <input class="inp" type="password" id="epw" autocomplete="off" placeholder="كلمة المرور (اختياري)" />
-        <div style="display:flex;gap:8px;margin-top:12px">
-          <button class="btn" id="eok" style="flex:1">تجهيز الملف</button>
-          <button class="btn out" id="eno" style="flex:1">إلغاء</button>
-        </div>`);
-      const done = v => { m.close(); resolve(v); };
-      $('#eok').onclick = () => {
-        const v = $('#epw').value;
-        if (v && v.length < 4){ toast('كلمة المرور قصيرة (4 أحرف على الأقل)'); return; }
-        done(v);
-      };
-      $('#eno').onclick = () => done(null);
-    });
-  }
 
   $('#pick').onclick = () => $('#imp').click();
   $('#imp').onchange = async e => {
@@ -1103,9 +1078,10 @@ async function dataScreen(){
   /** ملف الأندرويد: أرشيف .rasd، قد يكون محمياً بكلمة مرور. */
   async function readAndroidFile(bytes, fileName){
     try {
-      return await readRasd(bytes, null);
+      return await readRasd(bytes, APP_KEY);
     } catch (err) {
-      if (err instanceof RasdError && err.code === 'needs-password'){
+      // نسخة قديمة شفّرها المرسل بكلمة مرور اختارها
+      if (err instanceof RasdError && (err.code === 'needs-password' || err.code === 'bad-password')){
         const pw = await askPassword(fileName);
         if (pw === null) { $('#fname').innerHTML = 'أُلغي الاستلام.'; return null; }
         $('#fname').innerHTML = 'جارٍ فكّ التشفير…';
@@ -1187,9 +1163,10 @@ async function dataScreen(){
   function askPassword(fileName){
     return new Promise(resolve => {
       const m = modal(`
-        <h2>الملف محمي بكلمة مرور</h2>
+        <h2>نسخة قديمة بكلمة مرور</h2>
         <div class="hint"><bdi dir="ltr">${esc(fileName)}</bdi><br>
-          أدخل كلمة المرور التي اتفقت عليها مع مرسل الملف.</div>
+          هذا الملف من إصدار قديم يضع له المرسل كلمة مرور.
+          أدخلها، أو اطلب منه إرسالها من الإصدار الجديد.</div>
         <input class="inp" type="password" id="fpw" inputmode="text" autocomplete="off" placeholder="كلمة المرور" />
         <div style="display:flex;gap:8px;margin-top:12px">
           <button class="btn" id="fok" style="flex:1">فتح</button>
