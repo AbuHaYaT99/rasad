@@ -3,11 +3,7 @@
 import {T, DB, visitPattern, $, $$, h, esc, toast, modal, confirmBox, hashPin, newSalt, alarmBeep, shrinkImage} from './core.js';
 import {COLORS, MATERIALS, CAR_TYPES, GOVS} from './lists.js';
 import {readRasd, writeRasd, isRasdZip, isEncrypted, RasdError, APP_KEY} from './rasd.js';
-import {Vault, setPin as vaultSetPin, unlock as vaultUnlock, hasPin as vaultHasPin,
-        setUnitKey, unitKey, hasUnitKey, unlockWithUnitKey, suggestUnitKey} from './vault.js';
-
-/** مفتاح تشفير الملفات المرسلة: مفتاح الوحدة، وإلا المفتاح القديم. */
-async function fileKey(){ return (await unitKey(DB.meta)) || APP_KEY; }
+import {Vault, setPin as vaultSetPin, unlock as vaultUnlock, hasPin as vaultHasPin} from './vault.js';
 
 /** أدوات المخزن التي تحتاجها الخزنة. */
 const META = [DB.meta, DB.setMeta, k => DB.del('meta', k)];
@@ -142,10 +138,9 @@ async function lockScreen(){
   const w = h(`<div class="lock">
     <img src="icons/icon-192.png" alt="راصد" />
     <h1>راصد</h1><p>سيطرة ${esc(checkpoint)}</p>
-    <input class="pin" id="pin" type="password" inputmode="numeric" maxlength="12" placeholder="••••••" />
+    <input class="pin" id="pin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••" />
     <div class="err" id="e"></div>
     <button class="btn gold" id="ok">دخول</button>
-    <button class="btn" id="forgot" style="margin-top:10px;background:transparent;color:#9aa">نسيت الرمز؟</button>
   </div>`);
   app.appendChild(w);
   const err = w.querySelector('#e'), box = w.querySelector('#pin'), btn = w.querySelector('#ok');
@@ -192,48 +187,21 @@ async function lockScreen(){
   btn.onclick = tryIn;
   box.onkeydown = e => { if (e.key === 'Enter') tryIn(); };
 
-  w.querySelector('#forgot').onclick = async () => {
-    if (!(await hasUnitKey(DB.meta))) return toast('لا يوجد مفتاح وحدة محفوظ على هذا الجهاز');
-    const k = prompt('اكتب مفتاح الوحدة لفتح بياناتك:');
-    if (!k) return;
-    err.textContent = 'جارٍ التحقق…';
-    await new Promise(r => setTimeout(r, 30));
-    if (await unlockWithUnitKey(DB.meta, k.trim())){
-      await afterUnlock(m => { err.textContent = m; });
-      toast('فُتحت البيانات بمفتاح الوحدة — غيّر رمزك من الإعدادات');
-      reset(mainScreen);
-    } else err.textContent = 'مفتاح الوحدة غير صحيح';
-  };
 }
-
-/** مفتاح الوحدة المُدخل في الإعداد الأول، يُحفظ بعد اختيار الرمز. */
-let pendingUnitKey = null;
 
 async function setupScreen(){
   const w = h(`<div class="lock">
     <img src="icons/icon-192.png" alt="راصد" />
     <h1>راصد</h1><p>الإعداد الأول</p>
     <input class="pin" id="cp" style="letter-spacing:normal;font-size:1.15em" placeholder="اسم السيطرة" />
-    <p style="font-size:.9em;line-height:1.6;margin:14px 0 6px">مفتاح الوحدة: تُشفَّر به النسخ المرسلة بين سيطرات وحدتك.
-      اكتب المفتاح نفسه في كل أجهزة الوحدة. حروف وأرقام إنجليزية، ٦ خانات على الأقل.</p>
-    <input class="pin" id="uk" style="letter-spacing:normal;font-size:1.05em" placeholder="مفتاح الوحدة" />
-    <button class="btn" id="gen" style="margin-top:8px;background:transparent;color:#9aa">توليد مفتاح قوي</button>
     <div class="err" id="e"></div>
     <button class="btn gold" id="ok">متابعة</button>
   </div>`);
   app.appendChild(w);
-  w.querySelector('#gen').onclick = () => { w.querySelector('#uk').value = suggestUnitKey(); };
   w.querySelector('#ok').onclick = async () => {
     const v = w.querySelector('#cp').value.trim();
-    const k = w.querySelector('#uk').value.trim();
     if (v.length < 2){ w.querySelector('#e').textContent = 'اكتب اسم السيطرة'; return; }
-    if (k.length < 6){ w.querySelector('#e').textContent = 'مفتاح الوحدة ٦ خانات على الأقل'; return; }
-    // اشتقاق المفتاح من حروف عربية يختلف بين المتصفح وأندرويد فلا يُفتح الملف
-    if (![...k].every(c => c.charCodeAt(0) > 31 && c.charCodeAt(0) < 127)){
-      w.querySelector('#e').textContent = 'حروف وأرقام إنجليزية فقط'; return;
-    }
     await DB.setMeta('checkpoint', v);
-    pendingUnitKey = k;
     reset(setPinScreen, true);
   };
 }
@@ -241,22 +209,21 @@ async function setupScreen(){
 async function setPinScreen(first){
   const w = h(`<div class="lock">
     <img src="icons/icon-192.png" alt="راصد" />
-    <h1>رمز الدخول</h1><p>اختر رمزاً تتذكّره — أي رمز تريده</p>
-    <input class="pin" id="p1" type="password" inputmode="numeric" maxlength="12" placeholder="الرمز" />
+    <h1>رمز الدخول</h1><p>من ٤ إلى ٦ أرقام</p>
+    <input class="pin" id="p1" type="password" inputmode="numeric" maxlength="6" placeholder="الرمز" />
     <div style="height:10px"></div>
-    <input class="pin" id="p2" type="password" inputmode="numeric" maxlength="12" placeholder="تأكيد الرمز" />
+    <input class="pin" id="p2" type="password" inputmode="numeric" maxlength="6" placeholder="تأكيد الرمز" />
     <div class="err" id="e"></div>
     <button class="btn gold" id="ok">حفظ ودخول</button>
   </div>`);
   app.appendChild(w);
   w.querySelector('#ok').onclick = async () => {
     const a = w.querySelector('#p1').value, b = w.querySelector('#p2').value;
-    if (a.length < 4){ w.querySelector('#e').textContent = 'الرمز 4 أرقام فأكثر'; return; }
+    if (a.length < 4 || a.length > 6){ w.querySelector('#e').textContent = 'الرمز من 4 إلى 6 أرقام'; return; }
     if (a !== b){ w.querySelector('#e').textContent = 'الرمزان غير متطابقين'; return; }
     w.querySelector('#e').textContent = 'جارٍ حفظ الرمز…';
     await new Promise(r => setTimeout(r, 30));
     await vaultSetPin(DB.meta, DB.setMeta, a);
-    if (pendingUnitKey){ await setUnitKey(DB.meta, DB.setMeta, pendingUnitKey); pendingUnitKey = null; }
     await afterUnlock(m => { w.querySelector('#e').textContent = m; });
     toast('تم حفظ الرمز');
     reset(mainScreen);
@@ -960,7 +927,6 @@ async function settingsScreen(){
   const n = (await DB.visits()).length;
   const use = await DB.photoUsage();
   const plain = await DB.plainCount();
-  const uk = await unitKey(DB.meta);
   const mb = x => (x / 1048576).toFixed(1);
   screen('الإعدادات', `
     <div class="sec">السيطرة</div>
@@ -984,18 +950,11 @@ async function settingsScreen(){
       <div class="hint">${plain
         ? `بقي <b>${plain}</b> سجلاً أو صورة من نسخة سابقة بلا تشفير. اضغط لتشفيرها الآن.`
         : 'كل السجلات والصور محفوظة مشفّرة بمفتاح يفتحه رمزك، فلا تُقرأ من مخزن المتصفح بغيره.'}</div>
+      <div class="hint" style="margin-top:6px"><b>⚠️ احفظ رمزك:</b> لا توجد وسيلة أخرى لفتح بياناتك.
+        من ينسى رمزه يفقد سجلاته، وهذا ثمن أن تكون مشفّرة فعلاً.</div>
       ${plain ? '<button class="btn sm" id="encOld">تشفير ما تبقّى</button>' : ''}
-      <div style="height:10px"></div>
-      <b>مفتاح الوحدة</b>
-      <div class="hint">${uk
-        ? `مضبوط: <code style="direction:ltr;display:inline-block">${esc(uk)}</code> — النسخ المرسلة تُشفَّر به.
-           اكتبه نفسه في كل أجهزة وحدتك.`
-        : '⚠️ غير مضبوط: النسخ المرسلة تُشفَّر بمفتاح قديم معروف. اضبطه الآن.'}</div>
-      ${field('مفتاح الوحدة','ukf',{value: uk || ''})}
-      <div class="err" id="uke"></div>
-      <button class="btn sm" id="saveUk">حفظ مفتاح الوحدة</button>
-      <button class="btn sm" id="genUk" style="background:transparent;color:#9aa">توليد مفتاح قوي</button>
-      <div class="fname" id="ukmsg"></div>
+      <div class="hint" style="margin-top:8px">عند إرسال نسخة يسألك التطبيق إن أردت تشفيرها
+        برمز من أربعة أرقام تختاره أنت وتخبر به المستلم.</div>
     </div>
 
     <div class="sec">التنبيه</div>
@@ -1031,7 +990,7 @@ async function settingsScreen(){
 ٣) مراعاة الأرقام تبقى وسيلة مساعدة، والمسؤولية في التحقق النهائي تقع على المنتسب.
 ٤) الحفاظ على سرية رمز الدخول مسؤولية المستخدم.</div>
       <hr class="sep">
-      <div class="hint">راصد — نسخة الويب 2.23<br>عدد سجلات العجلات: ${n}</div>
+      <div class="hint">راصد — نسخة الويب 2.24<br>عدد سجلات العجلات: ${n}</div>
     </div>
     <div style="text-align:center;color:var(--primary);font-weight:800;margin:16px 0">
       تم صنع التطبيق وتطويره بواسطة أحمد أبو حياة</div>`);
@@ -1055,24 +1014,8 @@ async function settingsScreen(){
     toast(`شُفّر ${n} عنصراً`);
     reset(settingsScreen);
   };
-  $('#genUk').onclick = () => { $('#ukf').value = suggestUnitKey(); };
-  $('#saveUk').onclick = async () => {
-    const k = $('#ukf').value.trim();
-    if (k.length < 6){ $('#uke').textContent = 'المفتاح ٦ خانات على الأقل'; return; }
-    if (![...k].every(c => c.charCodeAt(0) > 31 && c.charCodeAt(0) < 127)){
-      $('#uke').textContent = 'حروف وأرقام إنجليزية فقط، ليُفتح على الأندرويد أيضاً'; return;
-    }
-    if (!Vault.isOpen){ $('#uke').textContent = 'أدخل رمزك أولاً'; return; }
-    $('#uke').textContent = '';
-    $('#ukmsg').textContent = 'جارٍ الحفظ…';
-    await new Promise(r => setTimeout(r, 30));
-    await setUnitKey(DB.meta, DB.setMeta, k);
-    $('#ukmsg').textContent = '';
-    toast('حُفظ مفتاح الوحدة — اكتبه في كل أجهزة وحدتك');
-    reset(settingsScreen);
-  };
   $('#savePin').onclick = async () => {
-    if (val('np').length < 4){ $('#pe').textContent = 'الرمز الجديد 4 أرقام فأكثر'; return; }
+    if (val('np').length < 4 || val('np').length > 6){ $('#pe').textContent = 'الرمز الجديد من 4 إلى 6 أرقام'; return; }
     if (val('np') !== val('np2')){ $('#pe').textContent = 'الرمزان غير متطابقين'; return; }
     $('#pe').textContent = 'جارٍ التحقق…';
     await new Promise(r => setTimeout(r, 30));
@@ -1169,6 +1112,8 @@ async function dataScreen(){
     // السجلات تُرسل كلها دائماً؛ الاختيار للصور وحدها لأنها هي الحجم
     const since = await askPhotoRange(visits);
     if (since === null) return;
+    const code = await askFileCode();
+    if (code === null) return;
     const say = t => { $('#ename').textContent = t; };
     say('جارٍ تجهيز الملف…');
     try{
@@ -1189,7 +1134,7 @@ async function dataScreen(){
           const high = hits.some(x => Number(x.w.priority) === 1);
           return shrinkImage(blob, high ? 1400 : 1000, high ? 0.80 : 0.62);
         },
-      }, await fileKey(), (i, n) => { if (i % 5 === 0 || i === n) say(`جارٍ تجهيز الملف… ${i} من ${n}`); });
+      }, code || null, (i, n) => { if (i % 5 === 0 || i === n) say(`جارٍ تجهيز الملف… ${i} من ${n}`); });
 
       const name = `rasd-${new Date().toISOString().slice(0,10)}.rasd`;
       const blob = new Blob([bytes], {type:'application/octet-stream'});
@@ -1198,7 +1143,9 @@ async function dataScreen(){
       const done = `✔ جُهّز الملف: <bdi dir="ltr">${esc(name)}</bdi><br>` +
         `${visits.length} سجلاً • ${mb} ميغابايت<br>` +
         (pics ? `مع ${pics} صورة` : 'بلا صور') +
-        '<br>الملف مُشفّر بمفتاح وحدتكم، ويفتحه تلقائياً كل جهاز ضُبط عليه المفتاح نفسه — بلا كلمة مرور.';
+        (code
+          ? `<br><b>الملف مُشفّر برمز: <bdi dir="ltr">${esc(code)}</bdi></b><br>أرسل الرمز للمستلم برسالة منفصلة، فبدونه لا يُفتح الملف.`
+          : '<br>الملف بلا تشفير: يفتحه أي جهاز فيه تطبيق راصد.');
 
       if (navigator.canShare?.({files:[file]})){
         await navigator.share({files:[file], title:'نسخة راصد'}).catch(()=>{});
@@ -1248,24 +1195,31 @@ async function dataScreen(){
     };
   }
 
-  /** ملف الأندرويد: أرشيف .rasd، قد يكون محمياً بكلمة مرور. */
+  /** ملف نسخة: قد يكون مشفّراً برمز وضعه المرسل. */
   async function readAndroidFile(bytes, fileName){
+    const needsCode = e => e instanceof RasdError &&
+      (e.code === 'needs-password' || e.code === 'bad-password');
     try {
-      return await readRasd(bytes, await fileKey());
+      // الملفات التي أُرسلت قبل التحديث كانت تُشفَّر بمفتاح التطبيق
+      return await readRasd(bytes, APP_KEY);
     } catch (err) {
-      // ملف أُرسل قبل ضبط مفتاح الوحدة: يُجرَّب المفتاح القديم
-      if (err instanceof RasdError && err.code === 'bad-password'){
-        try { return await readRasd(bytes, APP_KEY); } catch { /* ليس هو أيضاً */ }
-      }
-      // نسخة قديمة شفّرها المرسل بكلمة مرور اختارها
-      if (err instanceof RasdError && (err.code === 'needs-password' || err.code === 'bad-password')){
-        const pw = await askPassword(fileName);
-        if (pw === null) { $('#fname').innerHTML = 'أُلغي الاستلام.'; return null; }
-        $('#fname').innerHTML = 'جارٍ فكّ التشفير…';
-        return await readRasd(bytes, pw);
-      }
-      throw err;
+      if (!needsCode(err)) throw err;
     }
+    // ملف شفّره المرسل برمز اختاره: يُطلب الرمز، ويُعاد السؤال عند الخطأ
+    let error = null;
+    for (let tries = 0; tries < 5; tries++){
+      const pw = await askPassword(fileName, error);
+      if (pw === null) { $('#fname').innerHTML = 'أُلغي الاستلام.'; return null; }
+      $('#fname').innerHTML = 'جارٍ فكّ التشفير…';
+      try {
+        return await readRasd(bytes, pw);
+      } catch (err) {
+        if (!needsCode(err)) throw err;
+        error = '❌ الرمز غير صحيح. اطلب من المرسل الرمز الذي وضعه.';
+      }
+    }
+    $('#fname').innerHTML = '✗ الرمز غير صحيح.';
+    return null;
   }
 
   /** يحفظ النسخة المقروءة كنسخة مستلمة مستقلة. */
@@ -1351,6 +1305,51 @@ async function dataScreen(){
     });
   }
 
+  /**
+   * هل يُشفَّر الملف المرسل؟ يُرجع الرمز الذي اختاره المرسل، أو ''
+   * لإرساله بلا تشفير، أو null عند الإلغاء.
+   */
+  function askFileCode(){
+    return new Promise(resolve => {
+      const m = modal(`
+        <h2>تشفير الملف؟</h2>
+        <div class="hint">التشفير يعني أن الملف لا يُفتح إلا برمز تختاره أنت وتخبر به المستلم.
+          إن مرّ الملف على واتساب أو ضاع الهاتف لم يقرأه أحد.</div>
+        <button class="btn gold" id="cYes" style="width:100%;margin-top:14px">نعم، شفّره برمز</button>
+        <button class="btn out" id="cNo" style="width:100%;margin-top:8px">بلا تشفير</button>
+        <button class="btn out" id="cCancel" style="width:100%;margin-top:8px">إلغاء</button>`);
+      m.card.querySelector('#cNo').onclick = () => { m.close(); resolve(''); };
+      m.card.querySelector('#cCancel').onclick = () => { m.close(); resolve(null); };
+      m.card.querySelector('#cYes').onclick = () => { m.close(); resolve(askCodeDigits()); };
+    });
+  }
+
+  /** رمز الملف: أربعة أرقام بالضبط. */
+  function askCodeDigits(){
+    return new Promise(resolve => {
+      const m = modal(`
+        <h2>رمز الملف</h2>
+        <div class="hint">اختر أربعة أرقام، وأخبر بها المستلم ليفتح الملف.
+          ليست رمز دخول تطبيقك، ويمكن أن تختار رمزاً مختلفاً لكل ملف.</div>
+        <input class="pin" id="fc" type="tel" inputmode="numeric" maxlength="4"
+               placeholder="••••" style="margin-top:12px" />
+        <div class="err" id="fce"></div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn grey" id="fcNo">إلغاء</button>
+          <button class="btn gold" id="fcOk">تشفير</button></div>`);
+      const box = m.card.querySelector('#fc');
+      box.focus();
+      m.card.querySelector('#fcNo').onclick = () => { m.close(); resolve(null); };
+      const ok = () => {
+        const code = T.westernDigits(box.value).replace(/[^0-9]/g,'');
+        if (code.length !== 4){ m.card.querySelector('#fce').textContent = 'الرمز أربعة أرقام بالضبط'; return; }
+        m.close(); resolve(code);
+      };
+      m.card.querySelector('#fcOk').onclick = ok;
+      box.onkeydown = e => { if (e.key === 'Enter') ok(); };
+    });
+  }
+
   /** معرّف ثابت لهذا الهاتف: يميّز نسخه عن نسخ غيره ويسمح باستبدال نسخته القديمة. */
   async function myExportId(){
     let id = await DB.meta('exportId', '');
@@ -1373,14 +1372,14 @@ async function dataScreen(){
   }
 
   /** نافذة إدخال كلمة مرور الملف؛ تُرجع null عند الإلغاء. */
-  function askPassword(fileName){
+  function askPassword(fileName, error){
     return new Promise(resolve => {
       const m = modal(`
-        <h2>نسخة قديمة بكلمة مرور</h2>
+        <h2>الملف مشفّر</h2>
         <div class="hint"><bdi dir="ltr">${esc(fileName)}</bdi><br>
-          هذا الملف من إصدار قديم يضع له المرسل كلمة مرور.
-          أدخلها، أو اطلب منه إرسالها من الإصدار الجديد.</div>
-        <input class="inp" type="password" id="fpw" inputmode="text" autocomplete="off" placeholder="كلمة المرور" />
+          ${error ? `<b style="color:var(--red,#c0392b)">${esc(error)}</b>`
+                  : 'هذا الملف شفّره المرسل برمز اختاره.<br>اكتب الرمز الذي أخبرك به ليُفتح الملف.'}</div>
+        <input class="inp" type="password" id="fpw" inputmode="numeric" autocomplete="off" placeholder="رمز الملف" />
         <div style="display:flex;gap:8px;margin-top:12px">
           <button class="btn" id="fok" style="flex:1">فتح</button>
           <button class="btn out" id="fno" style="flex:1">إلغاء</button>

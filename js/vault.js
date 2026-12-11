@@ -3,9 +3,11 @@
  *
  * نفس فكرة نسخة الأندرويد حرفياً: مفتاح عشوائي واحد اسمه «مفتاح
  * البيانات» تُشفَّر به كل السجلات والصور داخل المتصفح، ولا يُحفظ هذا
- * المفتاح عارياً أبداً بل مُغلّفاً مرتين: برمز المنتسب، وبمفتاح الوحدة.
- * فأي واحد منهما يفتح البيانات، وتغيير الرمز يُعيد تغليف المفتاح فقط
- * فلا تُمَسّ السجلات.
+ * المفتاح عارياً أبداً بل مُغلّفاً برمز المنتسب. وتغيير الرمز يُعيد
+ * تغليف المفتاح فقط فلا تُمَسّ السجلات ولا الصور.
+ *
+ * تنبيه: لا يوجد في نسخة المتصفح طريق آخر لفتح البيانات. من ينسى
+ * رمزه يفقد سجلاته، وهذا ثمن أن تكون مشفّرة فعلاً.
  *
  * الاشتقاق والتغليف يطابقان الأندرويد بايتاً ببايت:
  * PBKDF2-HMAC-SHA256 بمئتي وعشرة آلاف دورة، ثم AES-256-GCM.
@@ -69,7 +71,7 @@ export async function unseal(key, blob){
  * الأقفال. لا يُقرأ منها مفتاح البيانات بغير الرمز أو مفتاح الوحدة.
  */
 
-export const VAULT_KEYS = ['dekPin','saltPin','dekUnit','saltUnit','unitKey','pinLen'];
+export const VAULT_KEYS = ['dekPin','saltPin','pinLen'];
 
 /** يُنشئ مفتاح بيانات جديداً إن لم يوجد، ويُغلّفه بالرمز. */
 export async function setPin(meta, setMeta, pin){
@@ -110,40 +112,4 @@ export async function unlock(meta, setMeta, delMeta, pin){
     return 'pin';
   }
   return '';
-}
-
-/* ───────────────────────── مفتاح الوحدة ───────────────────────── */
-
-export async function setUnitKey(meta, setMeta, unitKey){
-  const d = Vault.key();
-  const salt = randomBytes(16);
-  await setMeta('unitKey', hex(await seal(d, new TextEncoder().encode(unitKey))));
-  await setMeta('saltUnit', hex(salt));
-  await setMeta('dekUnit', hex(await seal(await kek(unitKey, salt), d)));
-}
-
-export async function unitKey(meta){
-  const blob = await meta('unitKey');
-  if (!blob || !Vault.isOpen) return null;
-  const out = await unseal(Vault.key(), unhex(blob));
-  return out ? new TextDecoder().decode(out) : null;
-}
-
-export async function hasUnitKey(meta){ return !!(await meta('unitKey')); }
-
-/** فتح البيانات بمفتاح الوحدة عند نسيان الرمز. */
-export async function unlockWithUnitKey(meta, k){
-  const wrap = await meta('dekUnit'), salt = await meta('saltUnit');
-  if (!wrap || !salt) return false;
-  const d = await unseal(await kek(k, unhex(salt)), unhex(wrap));
-  if (!d) return false;
-  dek = d;
-  return true;
-}
-
-/** مفتاح وحدة مقترح: حروف وأرقام إنجليزية بلا المتشابهات. */
-export function suggestUnitKey(){
-  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const r = randomBytes(16);
-  return [0,1,2,3].map(g => [0,1,2,3].map(i => abc[r[g*4+i] % abc.length]).join('')).join('-');
 }
