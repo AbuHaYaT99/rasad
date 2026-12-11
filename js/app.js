@@ -203,6 +203,7 @@ async function mainScreen(){
         <b>ثبّت «راصد» على الشاشة الرئيسية</b><br>
         اضغط زر المشاركة في أسفل سفاري <b>&#8679;</b> ثم اختر
         <b>«إضافة إلى الشاشة الرئيسية»</b>. بعدها يفتح التطبيق بأيقونته ويعمل بدون إنترنت.
+        <br><a href="تثبيت.html" style="color:#00544A;font-weight:800">الدليل المصوّر بالخطوات ←</a>
         <button class="btn sm grey" id="tipX" style="margin-top:8px">فهمت — أخفِ هذه الرسالة</button>
       </div>` : ''}
       <div class="stats">
