@@ -871,6 +871,8 @@ async function settingsScreen(){
   const sound = await DB.meta('alarmSound', true);
   const fs = await DB.meta('fontScale', 1);
   const n = (await DB.visits()).length;
+  const use = await DB.photoUsage();
+  const mb = x => (x / 1048576).toFixed(1);
   screen('الإعدادات', `
     <div class="sec">السيطرة</div>
     <div class="card">${field('اسم السيطرة','cp',{value: cp})}
@@ -894,6 +896,18 @@ async function settingsScreen(){
       <input type="checkbox" id="snd" ${sound ? 'checked' : ''} style="width:28px;height:28px" />
     </div>
 
+    <div class="sec">مساحة الصور</div>
+    <div class="card">
+      <b>الصور المحفوظة: ${use.count}</b>
+      <div class="hint">تشغل ${mb(use.bytes)} ميغابايت من الهاتف.</div>
+      ${use.big
+        ? `<div class="hint">منها <b>${use.big}</b> صورة محفوظة بحجمها الأصلي من إصدار قديم.
+             تصغيرها يوفّر مساحة كبيرة ولا يمس السجلات.</div>
+           <button class="btn sm" id="shrink">ضغط الصور القديمة (${use.big})</button>`
+        : '<div class="hint">كل الصور مصغّرة — لا حاجة لإجراء.</div>'}
+      <div class="fname" id="shmsg"></div>
+    </div>
+
     <div class="sec">المظهر</div>
     <div class="card">
       <b>حجم الخط</b>
@@ -912,6 +926,15 @@ async function settingsScreen(){
     </div>
     <div style="text-align:center;color:var(--primary);font-weight:800;margin:16px 0">
       تم صنع التطبيق وتطويره بواسطة أحمد أبو حياة</div>`);
+
+  $('#shrink')?.addEventListener('click', async () => {
+    const btn = $('#shrink'); btn.disabled = true;
+    const r = await DB.shrinkOldPhotos(shrinkImage,
+      (i, t) => { $('#shmsg').textContent = `جارٍ الضغط… ${i} من ${t}`; });
+    $('#shmsg').textContent = `✔ ضُغطت ${r.done} صورة وتوفّر ${(r.saved / 1048576).toFixed(1)} ميغابايت`;
+    toast('تم تصغير الصور');
+    setTimeout(() => render(), 1800);
+  });
 
   $('#saveCp').onclick = async () => {
     const v = val('cp'); if (v.length < 2){ toast('اكتب اسم السيطرة'); return; }
@@ -935,6 +958,9 @@ async function settingsScreen(){
 function applyFont(scale){ document.documentElement.style.setProperty('--fs', scale); }
 
 /* ===================== إرسال واستلام البيانات ===================== */
+/** علامة «بلا صور» عند اختيار نطاق صور الإرسال. */
+const PH_NONE = Number.MAX_SAFE_INTEGER;
+
 async function dataScreen(){
   const mine = await DB.visits('mine');
   const sets = await DB.datasets();
@@ -1009,6 +1035,9 @@ async function dataScreen(){
   $('#exp').onclick = async () => {
     const visits = await DB.visits('mine');
     if (!visits.length){ toast('لا توجد سجلات في نسختك'); return; }
+    // السجلات تُرسل كلها دائماً؛ الاختيار للصور وحدها لأنها هي الحجم
+    const since = await askPhotoRange(visits);
+    if (since === null) return;
     const say = t => { $('#ename').textContent = t; };
     say('جارٍ تجهيز الملف…');
     try{
@@ -1024,6 +1053,7 @@ async function dataScreen(){
           if (!Number(v.photo)) return null;
           const blob = await DB.photo(Number(v.photo));
           if (!blob) return null;
+          if (since === PH_NONE || v.createdAt < since) return null;
           const hits = await DB.findWatch(v.number, v.driver);
           const high = hits.some(x => Number(x.w.priority) === 1);
           return shrinkImage(blob, high ? 1400 : 1000, high ? 0.80 : 0.62);
@@ -1148,6 +1178,42 @@ async function dataScreen(){
     $('#fname').innerHTML =
       `✔ استُلمت النسخة «${esc(name)}»: ${n} سجلاً` + (pics ? ` و${pics} صورة` : ' بلا صور');
     toast(`استُلمت النسخة: ${n} سجلاً`);
+  }
+
+  /**
+   * يسأل عن صور أي الأيام تُرفع. يُرجع طابع الوقت الأدنى،
+   * أو PH_NONE بلا صور، أو null عند الإلغاء.
+   */
+  function askPhotoRange(visits){
+    const day = 86400000, t0 = T.startOfDay(Date.now());
+    const opts = [
+      ['0',   'كل الصور',        0],
+      ['1',   'صور اليوم',      t0],
+      ['3',   'صور آخر 3 أيام', t0 - 2 * day],
+      ['7',   'صور آخر أسبوع', t0 - 6 * day],
+      ['n',   'بلا صور',          PH_NONE],
+    ];
+    const rows = opts.map(([k, lbl, from]) => {
+      const c = from === PH_NONE ? 0
+        : visits.filter(v => Number(v.photo) && v.createdAt >= from).length;
+      const size = c ? ` — ${c} صورة نحو ${(c * 82 / 1024).toFixed(1)} م.ب` : ' — أصغر ملف';
+      return `<button class="chip" data-k="${k}" style="display:block;width:100%;text-align:right;margin-bottom:8px">
+        <b>${lbl}</b><span style="color:var(--muted);font-weight:400">${esc(size)}</span></button>`;
+    }).join('');
+
+    return new Promise(resolve => {
+      const m = modal(`
+        <h2>صور أي الأيام تُرسل؟</h2>
+        <div class="hint">سجلات العجلات كلها (${visits.length}) تُرسل على كل حال،
+          وهذا الاختيار للصور وحدها لأنها تحدّد حجم الملف.</div>
+        ${rows}
+        <button class="btn out" id="pno" style="width:100%;margin-top:4px">إلغاء</button>`);
+      m.card.querySelectorAll('.chip').forEach(b => b.onclick = () => {
+        const o = opts.find(x => x[0] === b.dataset.k);
+        m.close(); resolve(o[2]);
+      });
+      $('#pno').onclick = () => { m.close(); resolve(null); };
+    });
   }
 
   /** معرّف ثابت لهذا الهاتف: يميّز نسخه عن نسخ غيره ويسمح باستبدال نسخته القديمة. */

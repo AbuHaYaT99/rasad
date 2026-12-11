@@ -1,5 +1,5 @@
 /* راصد — يخزّن التطبيق داخل الهاتف ليعمل بدون إنترنت. */
-const CACHE = 'rasd-v9';
+const CACHE = 'rasd-v10';
 const FILES = [
   './', './index.html', './css/app.css',
   './js/app.js', './js/core.js', './js/lists.js', './js/rasd.js',

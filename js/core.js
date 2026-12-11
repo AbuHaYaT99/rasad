@@ -85,6 +85,8 @@ export const T = {
 
 /* ===================== قاعدة البيانات داخل الهاتف ===================== */
 const DB_NAME = 'rasd', DB_VER = 2;
+/** صورة أكبر من هذا تُعدّ غير مصغّرة: المصغّرة عندنا نحو 270 كيلوبايت. */
+const BIG_PHOTO = 600 * 1024;
 let _db = null;
 
 function open(){
@@ -141,6 +143,39 @@ export const DB = {
   /* ---- الصور ---- */
   async putPhoto(blob){ return await req((await tx('photos','readwrite')).add({blob})); },
   async photo(id){ const p = await DB.get('photos', id); return p ? p.blob : null; },
+
+  /** حجم كل الصور المحفوظة، وعدد ما بقي منها كبيراً. */
+  async photoUsage(){
+    const all = await DB.all('photos');
+    let bytes = 0, big = 0;
+    for (const p of all){
+      const n = p.blob?.size || 0;
+      bytes += n;
+      if (n > BIG_PHOTO) big++;
+    }
+    return {count: all.length, bytes, big};
+  },
+
+  /**
+   * يصغّر الصور القديمة المحفوظة بحجمها الأصلي.
+   * الإصدارات الأولى كانت تحفظ ملف الكاميرا كاملاً (2–4 ميغابايت للصورة)،
+   * فيمتلئ الهاتف. يعمل على دفعات ويُكمل من حيث توقّف إن قُطع.
+   */
+  async shrinkOldPhotos(shrink, onProgress = () => {}){
+    const all = (await DB.all('photos')).filter(p => (p.blob?.size || 0) > BIG_PHOTO);
+    let done = 0, saved = 0;
+    for (const p of all){
+      try{
+        const small = await shrink(p.blob, 1600, 0.88);
+        if (small && small.size < p.blob.size){
+          saved += p.blob.size - small.size;
+          await DB.put('photos', {id: p.id, blob: small});
+        }
+      }catch{ /* صورة تالفة: تُترك كما هي ولا يتوقف الباقي */ }
+      onProgress(++done, all.length);
+    }
+    return {done, saved};
+  },
 
   /* ---- النسخ المستلمة ---- */
   /** 0 = نسختي، وأي رقم آخر = رقم النسخة المستلمة. */
