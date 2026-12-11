@@ -11,12 +11,11 @@
 const MAGIC = 'RASDENC1';
 
 /**
- * مفتاح موحّد تُشفَّر به كل النسخ، فلا يحتاج المنتسب إلى كلمة مرور منفصلة:
- * حماية السجلات هي رمز دخول التطبيق على كل هاتف.
- * حروف إنجليزية فقط عمداً، لأن اشتقاق المفتاح من حروف عربية
- * يختلف بين أندرويد والمتصفح فلا يُفتح الملف.
+ * الرمز السري لملفات النسخ: واحد لكل السيطرات، يضعه التطبيق ويفكّه
+ * تلقائياً فلا يُسأل عنه المنتسب. أرقام إنجليزية عمداً، لأن اشتقاق
+ * المفتاح من حروف عربية يختلف بين أندرويد والمتصفح فلا يُفتح الملف.
  */
-export const APP_KEY = 'rasd.shared.key.v1';
+export const APP_KEY = '1999';
 const ITER = 120000, HEAD = 8 + 16 + 16, MAC = 32;
 
 /** أخطاء يفهمها المستخدم: كل واحد منها له رسالة واضحة في الشاشة. */
@@ -305,5 +304,5 @@ export async function writeRasd(data, password, onProgress = () => {}){
 
   let bytes = zipStored(entries);
   if (password) bytes = await encryptRasd(bytes, password);
-  return {bytes, exportedAt};
+  return {bytes, exportedAt, photos: out.filter(v => v.photo).length};
 }

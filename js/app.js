@@ -948,7 +948,8 @@ async function dataScreen(){
     <div class="card">
       <b>نسختي</b>
       <div class="hint">عجلات: ${mine.length} • توصيات: ${(await DB.all('watch')).filter(x => !Number(x.source||0)).length} • حصص وتعهدات: ${(await DB.all('quota')).filter(x => !Number(x.source||0)).length}</div>
-      <button class="btn sm" id="exp">💾 تجهيز ملف للإرسال (مع الصور)</button>
+      <div class="hint">تُرسل صور العجلات التي عليها توصية بخطورة عالية وحدها.</div>
+      <button class="btn sm" id="exp">💾 تجهيز ملف للإرسال</button>
       <button class="btn sm out" id="pdf" style="margin-top:8px">🖨️ تقرير PDF للقراءة والطباعة</button>
       <div class="fname" id="ename"></div>
     </div>
@@ -1009,22 +1010,29 @@ async function dataScreen(){
     const say = t => { $('#ename').textContent = t; };
     say('جارٍ تجهيز الملف…');
     try{
-      const {bytes} = await writeRasd({
+      const {bytes, photos: pics} = await writeRasd({
         exportId: await myExportId(),
         checkpoint: await DB.meta('checkpoint',''),
         visits,
         watch: (await DB.all('watch')).filter(x => !Number(x.source||0)),
         quota: (await DB.all('quota')).filter(x => !Number(x.source||0)),
-        photoOf: v => Number(v.photo) ? DB.photo(Number(v.photo)) : null,
+        // الصور تُرسل لعجلات التوصيات ذات الخطورة العالية وحدها،
+        // فيبقى الملف خفيفاً وتصل صورة من يهمّ أمره
+        photoOf: async v => {
+          if (!Number(v.photo)) return null;
+          const hits = await DB.findWatch(v.number, v.driver);
+          return hits.some(x => Number(x.w.priority) === 1) ? DB.photo(Number(v.photo)) : null;
+        },
       }, APP_KEY, (i, n) => { if (i % 5 === 0 || i === n) say(`جارٍ تجهيز الملف… ${i} من ${n}`); });
 
       const name = `rasd-${new Date().toISOString().slice(0,10)}.rasd`;
       const blob = new Blob([bytes], {type:'application/octet-stream'});
       const file = new File([blob], name, {type:'application/octet-stream'});
       const mb = (blob.size / 1048576).toFixed(1);
-      const pics = visits.filter(v => Number(v.photo)).length;
       const done = `✔ جُهّز الملف: <bdi dir="ltr">${esc(name)}</bdi><br>` +
-        `${visits.length} سجلاً${pics ? ` و${pics} صورة` : ' بلا صور'} • ${mb} ميغابايت` +
+        `${visits.length} سجلاً • ${mb} ميغابايت<br>` +
+        (pics ? `مع ${pics} صورة لعجلات الخطورة العالية`
+              : 'بلا صور: لا توجد عجلة عليها توصية بخطورة عالية') +
         '<br>الملف مُشفّر، ويفتحه المستلم برمز دخول تطبيقه هو — بلا كلمة مرور.';
 
       if (navigator.canShare?.({files:[file]})){
