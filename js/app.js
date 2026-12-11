@@ -273,8 +273,8 @@ async function mainScreen(){
         <div class="stat"><b style="color:var(--danger)">${repeated}</b><span>عجلات متكررة</span></div>
       </div>
       <button class="tile name" id="bName">${ICO.name}
-        <span class="txt"><span class="t">فحص الاسم</span>
-        <span class="s">اعرف سجل السائق قبل فحص العجلة</span></span></button>
+        <span class="txt"><span class="t">فحص شامل</span>
+        <span class="s">اكتب الاسم، ثم اختر: عجلة أو تعهّد أو حصة أو توصيات</span></span></button>
       <button class="tile reg" id="bReg">${ICO.truck}
         <span class="txt"><span class="t">فحص العجلة</span>
         <span class="s">تصوير • تسجيل اللوحة • كشف التكرار</span></span></button>
@@ -565,38 +565,129 @@ async function alertScreen({v, res, hits, saved, scopeLabel}){
      color: v.color, carType: v.carType});
 }
 
-/* ===================== فحص الاسم ===================== */
+/* ===================== فحص شامل ===================== */
+/**
+ * الاسم أولاً، ثم نوع البحث: مرور عجلة، أو تعهّد، أو حصة نفطية،
+ * أو توصية متابعة، أو الكل معاً.
+ */
 async function nameCheckScreen(){
-  const body = screen('فحص الاسم', `
-    ${field('اسم السائق','nm',{ph:'الاسم الثلاثي'})}
-    ${chipRow('rng',[['all','السجل الكامل'],['today','سجل اليوم']],'all')}
-    <button class="btn" id="go">🔍 فحص الاسم</button>
-    <div id="out" style="margin-top:14px"></div>`);
-  let rng = 'all';
-  onChips('rng', k => rng = k);
+  const body = screen('فحص شامل', `
+    <div class="step">١ — اكتب الاسم</div>
+    ${field('الاسم كاملاً أو جزء منه','nm',{ph:'الاسم الثلاثي'})}
+    <div class="step" id="s2">٢ — اختر نوع البحث</div>
+    <div id="kindBox">
+      ${chipRow('kd',[['all','الكل'],['visit','عجلة'],['pledge','تعهّد'],
+                      ['quota','حصة نفطية'],['watch','توصيات']],'all')}
+    </div>
+    <div id="rngBox">${chipRow('rng',[['all','السجل الكامل'],['today','اليوم فقط']],'all')}</div>
+    <button class="btn" id="go">🔍 فحص</button>
+    <div id="out" style="margin-top:14px"></div>`, 'var(--tile-name)');
+
+  let rng = 'all', kd = 'all';
+  const named = () => T.name(val('nm')).length >= 2;
+
+  /** الخطوة الثانية مقفلة حتى يُكتب الاسم، فلا يضغط المنتسب في فراغ. */
+  const step2 = () => {
+    const on = named();
+    $('#s2').style.opacity = $('#kindBox').style.opacity = on ? '1' : '.45';
+    $('#kindBox').style.pointerEvents = on ? '' : 'none';
+    $('#go').disabled = !on;
+    $('#rngBox').style.display = (kd === 'visit' || kd === 'all') ? '' : 'none';
+  };
+
+  const note = (cls, html) => `<div class="note ${cls}">${html}</div>`;
+
+  const findVisits = async nm => {
+    const since = rng === 'today' ? T.startOfDay() : 0;
+    return (await DB.searchDriver(nm)).filter(v => v.createdAt >= since);
+  };
+  const findQuotas = async (nm, pledge) => {
+    const n = T.name(nm);
+    return (await DB.quotas()).filter(q =>
+      (pledge ? Number(q.kind || 1) > 1 : Number(q.kind || 1) === 1) &&
+      T.name(q.holder || '').includes(n));
+  };
+  const findWatches = async nm => {
+    const n = T.name(nm);
+    return (await DB.watches()).filter(w => T.name(w.driver || '').includes(n));
+  };
+
+  const visitBlock = (nm, list) => {
+    const scope = rng === 'today' ? 'سجل اليوم' : 'السجل الكامل';
+    if (!list.length) return note('green', `✔ لا يوجد مرور باسم «${esc(nm)}» في ${scope}`);
+    const plates = new Set(list.map(v => v.plateKey));
+    let h = note('teal', `<b>مسجّل ${list.length} مرة في ${scope}</b><br>
+      عدد اللوحات المختلفة: ${plates.size}<br>آخر مرور: ${esc(T.dateTime(list[0].createdAt))}`);
+    if (plates.size > 1) h += note('orange', `<b>⚠ هذا الاسم ظهر على ${plates.size} لوحات مختلفة</b>`);
+    return h;
+  };
+
+  /** كل بطاقة تُفتح على شاشتها، فالأنواع تختلط في بحث «الكل». */
+  const wire = refs => {
+    $$('#out .item').forEach((el, i) => {
+      const r = refs[i]; if (!r) return;
+      el.onclick = () => go(r[0] === 'quota' ? quotaEditScreen
+        : r[0] === 'watch' ? watchEditScreen : detailScreen, r[1]);
+    });
+  };
+
   const run = async () => {
     const nm = val('nm');
-    if (T.name(nm).length < 2){ toast('اكتب الاسم'); return; }
-    const since = rng === 'today' ? T.startOfDay() : 0;
-    const list = (await DB.searchDriver(nm)).filter(v => v.createdAt >= since);
-    const hits = await DB.findWatch('', nm);
-    const plates = new Set(list.map(v => v.plateKey));
-    let html = '';
-    if (hits.length) html += hits.map(({w:x}) =>
-      `<div class="note orange"><b>⭐ مطلوب للمتابعة</b><br>${esc(x.reason)}</div>`).join('');
-    if (!list.length) html += `<div class="note grey">لا يوجد سجل بهذا الاسم في ${rng==='today'?'سجل اليوم':'السجل الكامل'}.</div>`;
-    else {
-      html += `<div class="note teal"><b>عدد السجلات: ${list.length}</b><br>
-        عدد اللوحات المختلفة: ${plates.size}<br>آخر مرور: ${esc(T.dateTime(list[0].createdAt))}</div>`;
-      if (plates.size > 1) html += `<div class="note orange"><b>⚠ هذا الاسم ظهر على ${plates.size} لوحات مختلفة</b></div>`;
-      html += list.map(v => visitItem(v)).join('');
+    if (!named()){ toast('اكتب حرفين على الأقل من الاسم'); return; }
+    let html = '', refs = [];
+
+    if (kd === 'all'){
+      const watch = await findWatches(nm);
+      const visits = await findVisits(nm);
+      const pledges = await findQuotas(nm, true);
+      const quota = await findQuotas(nm, false);
+      html += watch.map(watchItem).join('');
+      refs = refs.concat(watch.map(w => ['watch', w.id]));
+      html += visitBlock(nm, visits);
+      html += note(pledges.length ? 'gold' : 'green',
+        pledges.length ? `<b>التعهدات: <bdi>${pledges.length}</bdi></b>` : '✔ التعهدات: لا شيء');
+      html += pledges.map(quotaItem).join('');
+      refs = refs.concat(pledges.map(q => ['quota', q.id]));
+      html += note(quota.length ? 'gold' : 'green',
+        quota.length ? `<b>الحصص النفطية: <bdi>${quota.length}</bdi></b>` : '✔ الحصص النفطية: لا شيء');
+      html += quota.map(quotaItem).join('');
+      refs = refs.concat(quota.map(q => ['quota', q.id]));
+      if (!watch.length) html += note('green', '✔ توصيات المتابعة: لا شيء');
+      html += visits.map(v => visitItem(v)).join('');
+      refs = refs.concat(visits.map(v => ['visit', v.id]));
+    } else if (kd === 'visit'){
+      const visits = await findVisits(nm);
+      html += visitBlock(nm, visits) + visits.map(v => visitItem(v)).join('');
+      refs = visits.map(v => ['visit', v.id]);
+    } else if (kd === 'pledge' || kd === 'quota'){
+      const pledge = kd === 'pledge';
+      const list = await findQuotas(nm, pledge);
+      const what = pledge ? 'تعهّد' : 'حصة نفطية';
+      html += list.length
+        ? note('gold', `<b>عدد ما وُجد: <bdi>${list.length}</bdi> ${what} باسم «${esc(nm)}»</b>`)
+        : note('green', `✔ لا يوجد ${what} باسم «${esc(nm)}»`);
+      html += list.map(quotaItem).join('');
+      refs = list.map(q => ['quota', q.id]);
+    } else {
+      const list = await findWatches(nm);
+      html += list.length
+        ? note('orange', `<b>⭐ عليه <bdi>${list.length}</bdi> توصية متابعة</b>`)
+        : note('green', `✔ لا توصية متابعة على «${esc(nm)}»`);
+      html += list.map(watchItem).join('');
+      refs = list.map(w => ['watch', w.id]);
     }
     $('#out').innerHTML = html;
-    $$('#out .item').forEach((el,i) => el.onclick = () => go(detailScreen, list[i].id));
+    wire(refs);
+    await fillThumbs();
   };
+
+  onChips('kd', k => { kd = k; step2(); if (named()) run(); });
+  onChips('rng', k => { rng = k; if (named()) run(); });
+  $('#nm').oninput = step2;
   $('#go').onclick = run;
   $('#nm').onkeydown = e => { if (e.key === 'Enter') run(); };
-  body.parentElement.querySelector('.topbar').style.background = 'var(--tile-name)';
+  step2();
+  void body;
 }
 
 function visitItem(v, names){
@@ -733,6 +824,19 @@ async function detailScreen(id){
 }
 
 /* ===================== قائمة المتابعة ===================== */
+/** بطاقة توصية متابعة — تُستعمل في قائمتها وفي الفحص الشامل. */
+function watchItem(w){
+  const pc = p => p === 1 ? 'var(--danger)' : p === 2 ? 'var(--watch)' : 'var(--primary)';
+  const pl = p => p === 1 ? 'عالية' : p === 2 ? 'متوسطة' : 'عادية';
+  return `<div class="item"><div class="stripe" style="background:${pc(w.priority)}"></div><div class="body">
+    <div class="hd">${w.number ? `<span class="plate">${esc([w.number, w.extra].filter(Boolean).join(' '))}</span>` : ''}
+      <span class="nm">${esc(w.driver || '')}</span>
+      <span class="badge" style="background:${pc(w.priority)}">أهمية ${pl(w.priority)}</span></div>
+    <div class="txt">⭐ ${esc(w.reason)}</div>
+    <div class="meta">${esc(T.dateOnly(w.createdAt))}${w.addedBy ? ' • الموصي: ' + esc(w.addedBy) : ''}</div>
+  </div></div>`;
+}
+
 async function watchScreen(){
   const body = screen('قائمة المتابعة والتوصيات', `
     <div class="note orange">المركبات المطلوب التركيز عليها. عند فحص أي عجلة يطابق رقمها أو اسم سائقها توصية هنا، يظهر تنبيه مع نص التوصية.</div>
@@ -746,16 +850,7 @@ async function watchScreen(){
     if (q) list = list.filter(w => [w.number, w.extra, w.driver, w.reason, w.color, w.carType, w.addedBy]
       .some(x => (x || '').includes(q)));
     $('#cnt').textContent = `عدد التوصيات: ${list.length}`;
-    const pc = p => p === 1 ? 'var(--danger)' : p === 2 ? 'var(--watch)' : 'var(--primary)';
-    const pl = p => p === 1 ? 'عالية' : p === 2 ? 'متوسطة' : 'عادية';
-    $('#list').innerHTML = list.length ? list.map(w => `
-      <div class="item"><div class="stripe" style="background:${pc(w.priority)}"></div><div class="body">
-        <div class="hd">${w.number ? `<span class="plate">${esc([w.number, w.extra].filter(Boolean).join(' '))}</span>` : ''}
-          <span class="nm">${esc(w.driver || '')}</span>
-          <span class="badge" style="background:${pc(w.priority)}">أهمية ${pl(w.priority)}</span></div>
-        <div class="txt">⭐ ${esc(w.reason)}</div>
-        <div class="meta">${esc(T.dateOnly(w.createdAt))}${w.addedBy ? ' • الموصي: ' + esc(w.addedBy) : ''}</div>
-      </div></div>`).join('')
+    $('#list').innerHTML = list.length ? list.map(watchItem).join('')
       : '<div class="empty">لا توجد توصيات بعد.\nاضغط «إضافة توصية» لإضافة مركبة يجب التركيز عليها.</div>';
     $$('#list .item').forEach((el,i) => el.onclick = () => go(watchEditScreen, list[i].id));
   };
@@ -826,19 +921,63 @@ const qPlate = q => q.number
   ? T.platePretty(q.kind2 || 'new', q.number, q.letter || '', q.code || '', q.gov || '')
   : '';
 
+/** بطاقة سجل حصة أو تعهّد — تُستعمل في قائمتها وفي الفحص الشامل. */
+function quotaItem(q){
+  const kind = Number(q.kind || 1);
+  const col = kind > 1 ? 'var(--pledge)' : 'var(--quota)';
+  const stuff = [q.material, q.amount && 'الكمية: ' + q.amount].filter(Boolean).join('  •  ');
+  const route = q.station && q.destination ? `${q.station}  ←  ${q.destination}`
+    : q.station || (q.destination ? 'إلى: ' + q.destination : '');
+  const rest = [q.notes, q.docNumber && 'كتاب رقم: ' + q.docNumber].filter(Boolean).join('\n');
+  const shots = [q.idPhoto && (kind === 3 ? 'صورة المتعهّد' : 'الهوية'),
+    q.proofPhoto && (kind > 1 ? 'ورقة التعهّد' : 'إثبات الحصة')].filter(Boolean);
+  const line = [q.receivedAt && '📅 ' + T.dateOnly(q.receivedAt).split(' ').pop(),
+    shots.length && '📎 ' + shots.join(' + ')].filter(Boolean).join('   ');
+  const plate = qPlate(q);
+  const ph = q.idPhoto || q.proofPhoto || 0;
+  return `<div class="item"><div class="stripe" style="background:${col}"></div><div class="body">
+    <div class="hd"><span class="nm">${esc(q.holder)}</span>
+      <span class="badge" style="background:${col}">${QKIND[kind] || QKIND[1]}</span></div>
+    ${plate || stuff ? `<div class="qrow">
+      ${plate ? `<span class="plate">${esc(plate)}</span>` : ''}
+      ${stuff ? `<span class="qstuff" style="color:${col}">${esc(stuff)}</span>` : ''}</div>` : ''}
+    ${route ? `<div class="txt" style="color:#263238">${esc(route)}</div>` : ''}
+    ${rest ? `<div class="txt">${esc(rest)}</div>` : ''}
+    <div style="margin-top:6px;font-weight:800;font-size:.86em;color:${shots.length ? 'var(--ok)' : 'var(--muted)'}">
+      ${esc(line || 'بلا صور ولا تاريخ')}</div>
+    <div class="meta">${esc(T.dateOnly(q.createdAt))}${q.addedBy ? ' • سجّلها: ' + esc(q.addedBy) : ''}</div>
+  </div>${ph ? `<div class="qthumb" data-ph="${ph}"></div>` : ''}</div>`;
+}
+
+/** يملأ الصور المصغّرة بعد رسم البطاقات: قراءتها من المخزن غير فورية. */
+async function fillThumbs(){
+  for (const el of $$('[data-ph]')){
+    const b = await DB.photo(Number(el.dataset.ph));
+    if (b) el.innerHTML = `<img src="${URL.createObjectURL(b)}" alt="" />`;
+    el.removeAttribute('data-ph');
+  }
+}
+
 async function quotaScreen(){
-  screen('الحصص النفطية والتعهدات', `
-    <div class="note teal">سجل الحصص النفطية والتعهدات. اكتب رقم العجلة أو اسم صاحب الحصة لتجده بسرعة أثناء الفحص.</div>
-    ${field('بحث: اسم، رقم عجلة، محطة، جهة...','q')}
+  const all = await DB.quotas();
+  const nQ = all.filter(q => Number(q.kind || 1) === 1).length;
+  const nP = all.length - nQ;
+  const body = screen('الحصص النفطية والتعهدات', `
+    <div class="stats plain">
+      <div class="stat" style="background:var(--quota)">
+        <b style="color:#fff">${nQ}</b><span style="color:#B2DFDB">حصة نفطية</span></div>
+      <div class="stat" style="background:var(--pledge)">
+        <b style="color:#fff">${nP}</b><span style="color:#D7CCC8">تعهّد</span></div>
+    </div>
+    ${field('بحث: اسم، رقم عجلة، مادة، محطة، جهة...','q')}
     ${chipRow('kd',[['0','الكل'],['1','الحصص النفطية'],['2','التعهدات']],'0')}
     <div class="count" id="cnt"></div>
-    <div id="list"></div>
-    <button class="btn quota" id="add" style="margin-top:12px">+ حصة نفطية جديدة</button>
-    <div class="hint" style="text-align:center;margin-top:10px">التعهّد</div>
-    <div class="row" style="margin-top:4px">
-      <button class="btn pledge" id="addShot">رفع تعهّد مصوّر</button>
-      <button class="btn pledge" id="addWrite">كتابة تعهّد</button>
-    </div>`, 'var(--quota)');
+    <div id="list"></div>`, 'var(--quota)');
+  // شريط التسجيل ثابت في الأسفل، فلا يُبحث عنه بعد تمرير القائمة
+  body.parentElement.appendChild(h(`<div class="bar">
+    <button class="btn sm quota" id="add">حصة نفطية</button>
+    <button class="btn sm pledge" id="addShot">رفع تعهّد مصوّر</button>
+    <button class="btn sm pledge" id="addWrite">كتابة تعهّد</button></div>`));
   let kd = '0';
   const draw = async () => {
     let list = await DB.quotas();
@@ -851,31 +990,10 @@ async function quotaScreen(){
     const pledges = list.filter(q => Number(q.kind || 1) > 1).length;
     $('#cnt').textContent = list.length
       ? `عدد السجلات: ${list.length}` + (pledges ? ` • تعهدات: ${pledges}` : '') : '';
-    $('#list').innerHTML = list.length ? list.map(q => {
-      const kind = Number(q.kind || 1);
-      const col = kind > 1 ? 'var(--pledge)' : 'var(--quota)';
-      const body = [
-        [q.material, q.amount && 'الكمية: ' + q.amount].filter(Boolean).join('  •  '),
-        q.station && 'المحطة أو المكان: ' + q.station,
-        q.destination && 'إلى: ' + q.destination, q.notes,
-        q.docNumber && 'كتاب رقم: ' + q.docNumber]
-        .filter(Boolean).join('\n');
-      const shots = [q.idPhoto && (kind === 3 ? 'صورة المتعهّد' : 'الهوية'),
-        q.proofPhoto && (kind > 1 ? 'ورقة التعهّد' : 'إثبات الحصة')].filter(Boolean);
-      const line = [q.receivedAt && '📅 ' + T.dateOnly(q.receivedAt).split(' ').pop(),
-        shots.length && '📎 ' + shots.join(' + ')].filter(Boolean).join('   ');
-      const plate = qPlate(q);
-      return `<div class="item"><div class="stripe" style="background:${col}"></div><div class="body">
-        <div class="hd"><span class="nm">${esc(q.holder)}</span>
-          <span class="badge" style="background:${col}">${QKIND[kind] || QKIND[1]}</span></div>
-        ${plate ? `<div style="margin-top:6px"><span class="plate">${esc(plate)}</span></div>` : ''}
-        ${body ? `<div class="txt">${esc(body)}</div>` : ''}
-        <div style="margin-top:6px;font-weight:800;color:${shots.length ? 'var(--ok)' : 'var(--muted)'}">
-          ${esc(line || 'بلا صور ولا تاريخ')}</div>
-        <div class="meta">${esc(T.dateOnly(q.createdAt))}${q.addedBy ? ' • سجّلها: ' + esc(q.addedBy) : ''}</div>
-      </div></div>`;
-    }).join('') : '<div class="empty">لا توجد حصص أو تعهدات مسجّلة بعد.\nاضغط أحد الأزرار في الأسفل لتبدأ.</div>';
+    $('#list').innerHTML = list.length ? list.map(quotaItem).join('')
+      : '<div class="empty">لا توجد حصص أو تعهدات مسجّلة بعد.\nاضغط أحد الأزرار في الأسفل لتبدأ.</div>';
     $$('#list .item').forEach((el,i) => el.onclick = () => go(quotaEditScreen, list[i].id));
+    await fillThumbs();
   };
   onChips('kd', k => { kd = k; draw(); });
   $('#q').oninput = draw;
@@ -1212,7 +1330,7 @@ async function settingsScreen(){
 ٣) مراعاة الأرقام تبقى وسيلة مساعدة، والمسؤولية في التحقق النهائي تقع على المنتسب.
 ٤) الحفاظ على سرية رمز الدخول مسؤولية المستخدم.</div>
       <hr class="sep">
-      <div class="hint">راصد — نسخة الويب 2.25<br>عدد سجلات العجلات: ${n}</div>
+      <div class="hint">راصد — نسخة الويب 2.26<br>عدد سجلات العجلات: ${n}</div>
     </div>
     <div style="text-align:center;color:var(--primary);font-weight:800;margin:16px 0">
       تم صنع التطبيق وتطويره بواسطة أحمد أبو حياة</div>`);
