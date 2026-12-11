@@ -2,6 +2,7 @@
    تعمل بدون إنترنت، وكل البيانات والصور تبقى داخل الهاتف. */
 import {T, DB, visitPattern, $, $$, h, esc, toast, modal, confirmBox, hashPin, newSalt, alarmBeep} from './core.js';
 import {COLORS, MATERIALS, CAR_TYPES, GOVS} from './lists.js';
+import {readRasd, isRasdZip, isEncrypted, RasdError} from './rasd.js';
 
 const app = $('#app');
 let stack = [];
@@ -954,7 +955,8 @@ async function dataScreen(){
 
     <div class="card">
       <b>استلام نسخة</b>
-      <div class="hint">اختر ملف النسخة الذي وصلك.</div>
+      <div class="hint">يقبل ملفات <bdi dir="ltr">.rasd</bdi> من هواتف الأندرويد (مع الصور)
+        وملفات <bdi dir="ltr">.json</bdi> من الآيفون.</div>
       <input type="file" id="imp" hidden />
       <button class="filebtn" id="pick">📂 اختر ملف النسخة</button>
       <div class="fname" id="fname"></div>
@@ -1000,7 +1002,7 @@ async function dataScreen(){
   $('#exp').onclick = async () => {
     const data = {
       app: 'rasd', version: 2,
-      exportId: 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+      exportId: await myExportId(),
       exportedAt: Date.now(),
       checkpoint: await DB.meta('checkpoint',''),
       visits: (await DB.visits('mine')).map(v => Object.assign({}, v, {photo: 0, id: undefined, source: 0})),
@@ -1021,32 +1023,138 @@ async function dataScreen(){
   $('#pick').onclick = () => $('#imp').click();
   $('#imp').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
-    $('#fname').innerHTML = 'الملف: <bdi dir="ltr">' + esc(f.name) + '</bdi>';
+    e.target.value = '';                       // حتى يمكن اختيار الملف نفسه ثانية
+    const say = html => { $('#fname').innerHTML = html; };
+    say('الملف: <bdi dir="ltr">' + esc(f.name) + '</bdi> — جارٍ القراءة…');
     try{
-      const d = JSON.parse(await f.text());
-      if (d.app !== 'rasd') throw new Error('ملف غير صالح');
-      const exportId = d.exportId || ('f' + (d.exportedAt || 0) + '-' + (d.visits || []).length);
-      const already = await DB.datasetByExportId(exportId);
-      if (already){
-        $('#fname').innerHTML = `✗ هذه النسخة مستلمة مسبقاً باسم «${esc(already.name)}».`;
-        return;
-      }
-      const origin = (d.checkpoint || '').trim();
-      const when = d.exportedAt ? T.dateOnly(d.exportedAt).split(' ')[1] : T.dateOnly(Date.now()).split(' ')[1];
-      const name = (origin ? `سيطرة ${origin}` : 'نسخة مستلمة') + ' - ' + when;
-      const sid = await DB.put('datasets', {name, exportId, origin, exportedAt: d.exportedAt || 0, importedAt: Date.now()});
-      let n = 0;
-      for (const v of (d.visits || [])){
-        delete v.id; v.photo = 0; v.source = sid; await DB.put('visits', DB.normVisit(v)); n++;
-      }
-      for (const w of (d.watch || [])){ delete w.id; w.source = sid; await DB.put('watch', w); }
-      for (const q of (d.quota || [])){ delete q.id; q.source = sid; await DB.put('quota', q); }
-      toast(`استُلمت النسخة: ${n} سجلاً`);
-      render();
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const d = (isRasdZip(bytes) || isEncrypted(bytes))
+        ? await readAndroidFile(bytes, f.name)   // ملف أندرويد
+        : readJsonFile(bytes);                   // ملف آيفون
+      if (!d) return;                            // أُلغي إدخال كلمة المرور
+      await storeDataset(d, say);
     }catch(err){
-      $('#fname').innerHTML = '✗ تعذّرت قراءة الملف — تأكد أنه ملف نسخة من راصد';
+      say('✗ ' + esc(importMessage(err)));
     }
   };
+
+  /** ملف الآيفون: JSON بسيط بلا صور. */
+  function readJsonFile(bytes){
+    let d;
+    try { d = JSON.parse(new TextDecoder().decode(bytes)); }
+    catch { throw new RasdError('not-rasd', 'الملف ليس ملف نسخة من راصد'); }
+    if (!d || d.app !== 'rasd') throw new RasdError('not-rasd', 'الملف ليس ملف نسخة من راصد');
+    return {
+      exportId: d.exportId || ('f' + (d.exportedAt || 0) + '-' + (d.visits || []).length),
+      checkpoint: (d.checkpoint || '').trim(),
+      exportedAt: d.exportedAt || 0,
+      visits: d.visits || [], watch: d.watch || [], quota: d.quota || [],
+      photos: new Map(),
+    };
+  }
+
+  /** ملف الأندرويد: أرشيف .rasd، قد يكون محمياً بكلمة مرور. */
+  async function readAndroidFile(bytes, fileName){
+    try {
+      return await readRasd(bytes, null);
+    } catch (err) {
+      if (err instanceof RasdError && err.code === 'needs-password'){
+        const pw = await askPassword(fileName);
+        if (pw === null) { $('#fname').innerHTML = 'أُلغي الاستلام.'; return null; }
+        $('#fname').innerHTML = 'جارٍ فكّ التشفير…';
+        return await readRasd(bytes, pw);
+      }
+      throw err;
+    }
+  }
+
+  /** يحفظ النسخة المقروءة كنسخة مستلمة مستقلة. */
+  async function storeDataset(d, say){
+    if (d.exportId && d.exportId === await myExportId()){
+      say('✗ هذا الملف صادر من هذا الهاتف نفسه.'); return;
+    }
+    const already = await DB.datasetByExportId(d.exportId);
+    if (already){
+      const old = (await DB.visits('all')).filter(v => Number(v.source||0) === already.id).length;
+      const ok = await confirmBox('نسخة أحدث من نفس السيطرة',
+        `عندك نسخة سابقة باسم «${already.name}» فيها ${old} سجلاً.\n` +
+        `هل تستبدلها بالنسخة الجديدة (${d.visits.length} سجلاً)؟\n\nسجلاتك أنت لا تتأثر.`,
+        'استبدال');
+      if (!ok){ say('بقيت النسخة السابقة كما هي.'); return; }
+      await DB.deleteDataset(already.id);
+    }
+
+    const origin = (d.checkpoint || '').trim();
+    const when = T.dateOnly(d.exportedAt || Date.now()).split(' ')[1];
+    const name = (origin ? `سيطرة ${origin}` : 'نسخة مستلمة') + ' - ' + when;
+    const sid = await DB.put('datasets', {
+      name, exportId: d.exportId, origin,
+      exportedAt: d.exportedAt || 0, importedAt: Date.now(),
+    });
+
+    let n = 0, pics = 0;
+    for (const v of d.visits){
+      const rec = Object.assign({}, v);
+      delete rec.id;
+      const entry = rec.photoEntry; delete rec.photoEntry;
+      const blob = entry ? d.photos.get(entry) : null;
+      rec.photo = blob ? await DB.putPhoto(blob) : 0;
+      if (blob) pics++;
+      rec.source = sid;
+      await DB.put('visits', DB.normVisit(rec));
+      n++;
+      if (n % 10 === 0) say(`جارٍ الحفظ… ${n} من ${d.visits.length}`);
+    }
+    for (const w of (d.watch || [])){ const x = Object.assign({}, w); delete x.id; x.source = sid; await DB.put('watch', x); }
+    for (const q of (d.quota || [])){ const x = Object.assign({}, q); delete x.id; x.source = sid; await DB.put('quota', x); }
+
+    // يُعاد رسم الشاشة أولاً، ثم تُكتب النتيجة، وإلا مسحها الرسم
+    await render();
+    $('#fname').innerHTML =
+      `✔ استُلمت النسخة «${esc(name)}»: ${n} سجلاً` + (pics ? ` و${pics} صورة` : ' بلا صور');
+    toast(`استُلمت النسخة: ${n} سجلاً`);
+  }
+
+  /** معرّف ثابت لهذا الهاتف: يميّز نسخه عن نسخ غيره ويسمح باستبدال نسخته القديمة. */
+  async function myExportId(){
+    let id = await DB.meta('exportId', '');
+    if (!id){
+      id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      await DB.setMeta('exportId', id);
+    }
+    return id;
+  }
+
+  /** رسالة واحدة واضحة لكل سبب فشل. */
+  function importMessage(err){
+    if (!(err instanceof RasdError)) return 'تعذّرت قراءة الملف — تأكد أنه ملف نسخة من راصد';
+    switch (err.code){
+      case 'bad-password': return 'كلمة المرور غير صحيحة، أو الملف تغيّر أثناء الإرسال. اطلب إرساله ثانية.';
+      case 'old-safari':   return 'نظام هذا الآيفون قديم ولا يفك ضغط ملفات الأندرويد. حدّثه، أو اطلب ملف آيفون بدل ملف الأندرويد.';
+      case 'not-rasd':     return 'هذا ليس ملف نسخة من راصد. تأكد أنك أرسلت الملف نفسه لا صورة عنه.';
+      default:             return err.message || 'تعذّرت قراءة الملف';
+    }
+  }
+
+  /** نافذة إدخال كلمة مرور الملف؛ تُرجع null عند الإلغاء. */
+  function askPassword(fileName){
+    return new Promise(resolve => {
+      const m = modal(`
+        <h2>الملف محمي بكلمة مرور</h2>
+        <div class="hint"><bdi dir="ltr">${esc(fileName)}</bdi><br>
+          أدخل كلمة المرور التي اتفقت عليها مع مرسل الملف.</div>
+        <input class="inp" type="password" id="fpw" inputmode="text" autocomplete="off" placeholder="كلمة المرور" />
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="btn" id="fok" style="flex:1">فتح</button>
+          <button class="btn out" id="fno" style="flex:1">إلغاء</button>
+        </div>`);
+      const done = v => { m.close(); resolve(v); };
+      $('#fok').onclick = () => done($('#fpw').value);
+      $('#fno').onclick = () => done(null);
+      $('#fpw').onkeydown = ev => { if (ev.key === 'Enter') done($('#fpw').value); };
+      setTimeout(() => $('#fpw').focus(), 60);
+    });
+  }
 }
 
 /* ===================== تقرير PDF ===================== */
