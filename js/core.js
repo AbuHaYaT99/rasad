@@ -84,7 +84,7 @@ export const T = {
 };
 
 /* ===================== قاعدة البيانات داخل الهاتف ===================== */
-const DB_NAME = 'rasd', DB_VER = 1;
+const DB_NAME = 'rasd', DB_VER = 2;
 let _db = null;
 
 function open(){
@@ -106,6 +106,9 @@ function open(){
         d.createObjectStore('photos', {keyPath:'id', autoIncrement:true});
       if (!d.objectStoreNames.contains('meta'))
         d.createObjectStore('meta', {keyPath:'k'});
+      // النسخ المستلمة من سيطرات أخرى: تبقى منفصلة ولا تُدمج مع نسختي
+      if (!d.objectStoreNames.contains('datasets'))
+        d.createObjectStore('datasets', {keyPath:'id', autoIncrement:true});
     };
     r.onsuccess = () => { _db = r.result; res(_db); };
     r.onerror = () => rej(r.error);
@@ -139,8 +142,33 @@ export const DB = {
   async putPhoto(blob){ return await req((await tx('photos','readwrite')).add({blob})); },
   async photo(id){ const p = await DB.get('photos', id); return p ? p.blob : null; },
 
+  /* ---- النسخ المستلمة ---- */
+  /** 0 = نسختي، وأي رقم آخر = رقم النسخة المستلمة. */
+  async datasets(){ return (await DB.all('datasets')).sort((a,b) => b.importedAt - a.importedAt); },
+  async datasetNames(){
+    const m = {0:'نسختي'};
+    (await DB.datasets()).forEach(d => m[d.id] = d.name);
+    return m;
+  },
+  async datasetByExportId(x){ return (await DB.datasets()).find(d => d.exportId === x) || null; },
+  /** يحذف النسخة المستلمة وكل سجلاتها. يُرجع عدد ما حُذف. */
+  async deleteDataset(id){
+    let n = 0;
+    for (const st of ['visits','watch','quota']){
+      for (const r of await DB.all(st))
+        if (Number(r.source || 0) === Number(id)){ await DB.del(st, r.id); n++; }
+    }
+    await DB.del('datasets', id);
+    return n;
+  },
+
   /* ---- العجلات ---- */
-  async visits(){ return (await DB.all('visits')).sort((a,b) => b.createdAt - a.createdAt); },
+  async visits(scope = 'all'){
+    const list = (await DB.all('visits')).sort((a,b) => b.createdAt - a.createdAt);
+    if (scope === 'mine') return list.filter(v => !Number(v.source || 0));
+    if (scope === 'received') return list.filter(v => Number(v.source || 0) > 0);
+    return list;
+  },
 
   /** يضيف الحقول المشتقّة قبل الحفظ حتى تكون المطابقة دقيقة. */
   normVisit(v){

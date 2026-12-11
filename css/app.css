@@ -207,3 +207,30 @@ label.field .hint{margin:4px 0 0}
 .note.orange{background:#FFF3E0;border:1px solid #FFCC80;color:#5D2E00}
 .note.grey{background:#ECEFED;border:1px solid #CFD8D3;color:#37474F}
 hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
+
+/* ======= تقرير الطباعة / PDF ======= */
+.report{background:#fff;border-radius:16px;padding:16px;color:#111}
+.rhead{text-align:center;border-bottom:3px solid var(--primary);padding-bottom:10px;margin-bottom:12px}
+.rhead .rt{font-size:1.4em;font-weight:800;color:var(--primary)}
+.rhead .rs{color:var(--muted);font-size:.9em;margin-top:2px}
+.rsum{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;background:#F1F6F3;
+  border-radius:12px;padding:10px;margin-bottom:14px;font-size:.92em}
+.rrow{border:1px solid #DDE3DF;border-radius:12px;padding:11px;margin-bottom:10px;break-inside:avoid}
+.rhd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:7px}
+.rrep{background:#FDE7E9;color:#B3001B;border:1px solid #F0B5BD;border-radius:20px;
+  padding:2px 10px;font-size:.8em;font-weight:800}
+.rgrid{display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;font-size:.9em}
+.rtime{color:var(--muted);font-size:.84em;margin-top:6px}
+.rnote{margin-top:6px;font-size:.9em;background:#F6F8F7;border-radius:8px;padding:7px}
+.rimg{width:100%;max-height:230px;object-fit:contain;border-radius:9px;margin-top:8px;border:1px solid #DDE3DF}
+.rfoot{text-align:center;color:var(--muted);font-size:.84em;margin-top:14px;
+  border-top:1px solid #DDE3DF;padding-top:10px}
+
+@media print{
+  @page{margin:12mm}
+  html,body{background:#fff}
+  .topbar,.bar,.noprint,.toast,.modal{display:none !important}
+  .scroll{overflow:visible;padding:0;height:auto}
+  .report{border-radius:0;padding:0;box-shadow:none}
+  .rrow{page-break-inside:avoid}
+}

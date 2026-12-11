@@ -184,6 +184,7 @@ async function mainScreen(){
   const keys = visits.map(v => v.plateKey);
   const repeated = new Set(keys.filter((k,i) => keys.indexOf(k) !== i)).size;
   const wc = (await DB.all('watch')).length;
+  const ds = (await DB.datasets()).length;
   const qs = await DB.quotas();
   const qc = qs.length, q1 = qs.filter(q => q.kind !== 2).length, q2 = qc - q1;
 
@@ -230,7 +231,7 @@ async function mainScreen(){
         <span class="n">${wc}</span></button>
       <button class="tile data" id="bData">${ICO.share}
         <span class="txt"><span class="t">إرسال واستلام البيانات</span>
-        <span class="s">حفظ نسخة أو استلام نسخة من هاتف آخر</span></span></button>
+        <span class="s">${ds ? `النسخ المستلمة: ${ds}` : 'حفظ نسخة أو استلام نسخة من هاتف آخر'}</span></span></button>
     </div></div>`);
   app.appendChild(w);
   w.querySelector('#sh').onclick = () => shareText('الشاشة الرئيسية');
@@ -535,13 +536,16 @@ async function nameCheckScreen(){
   body.parentElement.querySelector('.topbar').style.background = 'var(--tile-name)';
 }
 
-function visitItem(v){
-  return `<div class="item"><div class="stripe"></div><div class="body">
+function visitItem(v, names){
+  const sid = Number(v.source || 0);
+  const from = (names && sid) ? `📁 ${names[sid] || 'نسخة مستلمة'}` : '';
+  return `<div class="item"><div class="stripe"
+      style="background:${sid ? 'var(--tile-data)' : 'var(--primary)'}"></div><div class="body">
     <div class="hd"><span class="plate">${esc(v.plate)}</span>
       <span class="nm" style="margin-inline-start:8px">${esc(v.driver || '')}</span></div>
     <div class="txt">${esc([v.color, v.carType, v.material, v.quantity && v.quantity + ' لتر']
       .filter(Boolean).join(' • '))}</div>
-    <div class="meta">${esc(T.dateTime(v.createdAt))}${v.officer ? ' • ' + esc(v.officer) : ''}</div>
+    <div class="meta">${esc(T.dateTime(v.createdAt))}${v.officer ? ' • ' + esc(v.officer) : ''}${from ? ' • ' + esc(from) : ''}</div>
   </div></div>`;
 }
 
@@ -550,15 +554,24 @@ async function historyScreen(){
   const body = screen('سجل العجلات', `
     ${field('بحث: رقم لوحة، اسم سائق، لون، مادة...','q')}
     ${chipRow('rng',[['all','السجل الكامل'],['today','اليوم'],['day','يوم محدّد']],'all')}
+    <div id="srcRow"></div>
     <button class="btn sm grey" id="calBtn" style="margin-bottom:10px">📅 التقويم</button>
     <div id="calBox" style="display:none"></div>
     <div class="count" id="cnt"></div>
     <div id="list"></div>`, 'var(--tile-history)');
-  let rng = 'all', picked = null, cal = new Date();
+  let rng = 'all', picked = null, cal = new Date(), src = 'all';
   const all = await DB.visits();
+  const names = await DB.datasetNames();
+  const hasReceived = all.some(v => Number(v.source || 0) > 0);
+  if (hasReceived){
+    $('#srcRow').innerHTML = chipRow('src',
+      [['all','الكل'],['mine','نسختي'],['received','النسخ المستلمة']],'all');
+  }
 
   const refresh = () => {
     let list = all;
+    if (src === 'mine') list = list.filter(v => !Number(v.source || 0));
+    if (src === 'received') list = list.filter(v => Number(v.source || 0) > 0);
     if (rng === 'today') list = list.filter(v => v.createdAt >= T.startOfDay());
     if (rng === 'day' && picked){
       const s = T.startOfDay(picked), e = s + 86400000;
@@ -572,7 +585,7 @@ async function historyScreen(){
     }
     $('#cnt').textContent = (rng === 'day' && picked ? `يوم ${T.dateOnly(picked)} — ` : '') +
       `عدد السجلات: ${list.length}`;
-    $('#list').innerHTML = list.length ? list.map(visitItem).join('')
+    $('#list').innerHTML = list.length ? list.map(v => visitItem(v, names)).join('')
       : '<div class="empty">لا توجد سجلات مطابقة.</div>';
     $$('#list .item').forEach((el,i) => el.onclick = () => go(detailScreen, list[i].id));
   };
@@ -614,6 +627,7 @@ async function historyScreen(){
     if (show) drawCal();
   };
   $('#q').oninput = refresh;
+  if (hasReceived) onChips('src', k => { src = k; refresh(); });
   refresh();
   void body;
 }
@@ -919,31 +933,79 @@ function applyFont(scale){ document.documentElement.style.setProperty('--fs', sc
 
 /* ===================== إرسال واستلام البيانات ===================== */
 async function dataScreen(){
-  const visits = await DB.visits();
+  const mine = await DB.visits('mine');
+  const sets = await DB.datasets();
+  const counts = {};
+  for (const v of await DB.visits()) {
+    const k = Number(v.source || 0); counts[k] = (counts[k] || 0) + 1;
+  }
   screen('إرسال واستلام البيانات', `
-    <div class="note grey">يمكنك حفظ نسخة من السجل في ملف، ثم إرسالها لهاتف آخر عبر أي وسيلة، واستلامها هناك.
-الصور لا تدخل في النسخة لتبقى خفيفة.</div>
+    <div class="note grey">احفظ نسخة من سجلك في ملف وأرسلها لهاتف آخر بأي وسيلة.
+النسخة المستلمة تبقى <b>منفصلة باسم صاحبها</b> ولا تختلط بسجلك.
+الصور لا تدخل في الملف لتبقى النسخة خفيفة.</div>
+
     <div class="card">
       <b>نسختي</b>
-      <div class="hint">عجلات: ${visits.length} • توصيات: ${(await DB.all('watch')).length} • حصص وتعهدات: ${(await DB.all('quota')).length}</div>
-      <button class="btn sm" id="exp" style="margin-top:8px">حفظ نسخة في ملف</button>
+      <div class="hint">عجلات: ${mine.length} • توصيات: ${(await DB.all('watch')).filter(x => !Number(x.source||0)).length} • حصص وتعهدات: ${(await DB.all('quota')).filter(x => !Number(x.source||0)).length}</div>
+      <button class="btn sm" id="exp">💾 حفظ نسخة في ملف</button>
+      <button class="btn sm out" id="pdf" style="margin-top:8px">🖨️ تقرير PDF للقراءة والطباعة</button>
       <div class="fname" id="ename"></div>
     </div>
+
     <div class="card">
       <b>استلام نسخة</b>
-      <div class="hint">اختر ملف النسخة الذي وصلك. تُضاف السجلات الجديدة ولا تُحذف سجلاتك.</div>
+      <div class="hint">اختر ملف النسخة الذي وصلك.</div>
       <input type="file" id="imp" hidden />
       <button class="filebtn" id="pick">📂 اختر ملف النسخة</button>
       <div class="fname" id="fname"></div>
-    </div>`, 'var(--tile-data)');
+    </div>
+
+    <div class="sec">النسخ المستلمة</div>
+    <div id="sets"></div>`, 'var(--tile-data)');
+
+  const drawSets = async () => {
+    const list = await DB.datasets();
+    const c = {};
+    for (const v of await DB.visits()) { const k = Number(v.source || 0); c[k] = (c[k] || 0) + 1; }
+    $('#sets').innerHTML = list.length ? list.map(d => `
+      <div class="item" data-id="${d.id}"><div class="stripe" style="background:var(--tile-data)"></div>
+      <div class="body">
+        <div class="hd"><span class="nm">📁 ${esc(d.name)}</span>
+          <span class="badge" style="background:var(--tile-data)">${c[d.id] || 0} سجل</span></div>
+        <div class="meta">استُلمت ${esc(T.dateOnly(d.importedAt))}${d.origin ? ' • من: ' + esc(d.origin) : ''}</div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn sm grey" data-act="pdf">تقرير PDF</button>
+          <button class="btn sm red" data-act="del">حذف النسخة</button>
+        </div>
+      </div></div>`).join('')
+      : '<div class="empty">لم تستلم أي نسخة بعد.</div>';
+    $$('#sets .item').forEach(el => {
+      const id = +el.dataset.id;
+      el.querySelector('[data-act="pdf"]').onclick = e => { e.stopPropagation(); go(reportScreen, id); };
+      el.querySelector('[data-act="del"]').onclick = async e => {
+        e.stopPropagation();
+        const d = list.find(x => x.id === id);
+        if (await confirmBox('حذف النسخة المستلمة',
+          `${d.name}\n\nتُحذف النسخة وكل سجلاتها. سجلك أنت لا يتأثر.`)){
+          const n = await DB.deleteDataset(id);
+          toast(`حُذفت النسخة و${n} سجلاً`); render();
+        }
+      };
+    });
+  };
+  await drawSets();
+
+  $('#pdf').onclick = () => go(reportScreen, 0);
 
   $('#exp').onclick = async () => {
     const data = {
-      app: 'rasd', version: 1, exportedAt: Date.now(),
+      app: 'rasd', version: 2,
+      exportId: 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+      exportedAt: Date.now(),
       checkpoint: await DB.meta('checkpoint',''),
-      visits: (await DB.all('visits')).map(v => Object.assign({}, v, {photo: 0})),
-      watch: await DB.all('watch'),
-      quota: await DB.all('quota'),
+      visits: (await DB.visits('mine')).map(v => Object.assign({}, v, {photo: 0, id: undefined, source: 0})),
+      watch: (await DB.all('watch')).filter(x => !Number(x.source||0)).map(w => Object.assign({}, w, {id: undefined})),
+      quota: (await DB.all('quota')).filter(x => !Number(x.source||0)).map(q => Object.assign({}, q, {id: undefined})),
     };
     const blob = new Blob([JSON.stringify(data)], {type:'application/json'});
     const name = `rasd-${new Date().toISOString().slice(0,10)}.json`;
@@ -955,6 +1017,7 @@ async function dataScreen(){
     $('#ename').innerHTML = '✔ حُفظ الملف: <bdi dir="ltr">' + esc(name) + '</bdi>';
     toast('حُفظت النسخة');
   };
+
   $('#pick').onclick = () => $('#imp').click();
   $('#imp').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -962,22 +1025,107 @@ async function dataScreen(){
     try{
       const d = JSON.parse(await f.text());
       if (d.app !== 'rasd') throw new Error('ملف غير صالح');
-      let n = 0;
-      const have = new Set((await DB.all('visits')).map(v => v.plateKey + '|' + v.createdAt));
-      for (const v of (d.visits || [])){
-        if (have.has(v.plateKey + '|' + v.createdAt)) continue;
-        delete v.id; v.photo = 0; await DB.put('visits', v); n++;
+      const exportId = d.exportId || ('f' + (d.exportedAt || 0) + '-' + (d.visits || []).length);
+      const already = await DB.datasetByExportId(exportId);
+      if (already){
+        $('#fname').innerHTML = `✗ هذه النسخة مستلمة مسبقاً باسم «${esc(already.name)}».`;
+        return;
       }
-      for (const w of (d.watch || [])){ delete w.id; await DB.put('watch', w); }
-      for (const q of (d.quota || [])){ delete q.id; await DB.put('quota', q); }
-      $('#fname').innerHTML = `✔ <bdi dir="ltr">${esc(f.name)}</bdi><br>` +
-        `أُضيف ${n} سجلاً جديداً من أصل ${(d.visits||[]).length}` +
-        (n === 0 ? '<br>كل سجلات هذا الملف موجودة عندك مسبقاً.' : '');
-      toast(`تم استلام ${n} سجلاً`);
+      const origin = (d.checkpoint || '').trim();
+      const when = d.exportedAt ? T.dateOnly(d.exportedAt).split(' ')[1] : T.dateOnly(Date.now()).split(' ')[1];
+      const name = (origin ? `سيطرة ${origin}` : 'نسخة مستلمة') + ' - ' + when;
+      const sid = await DB.put('datasets', {name, exportId, origin, exportedAt: d.exportedAt || 0, importedAt: Date.now()});
+      let n = 0;
+      for (const v of (d.visits || [])){
+        delete v.id; v.photo = 0; v.source = sid; await DB.put('visits', DB.normVisit(v)); n++;
+      }
+      for (const w of (d.watch || [])){ delete w.id; w.source = sid; await DB.put('watch', w); }
+      for (const q of (d.quota || [])){ delete q.id; q.source = sid; await DB.put('quota', q); }
+      toast(`استُلمت النسخة: ${n} سجلاً`);
+      render();
     }catch(err){
-      $('#fname').textContent = '✗ تعذّرت قراءة الملف — تأكد أنه ملف نسخة من راصد';
+      $('#fname').innerHTML = '✗ تعذّرت قراءة الملف — تأكد أنه ملف نسخة من راصد';
     }
   };
+}
+
+/* ===================== تقرير PDF ===================== */
+/** @param src 0 = نسختي، وإلا رقم النسخة المستلمة. */
+async function reportScreen(src = 0){
+  const names = await DB.datasetNames();
+  const label = names[src] || 'نسخة مستلمة';
+  const cp = await DB.meta('checkpoint','');
+  const all = await DB.visits();
+  const list = all.filter(v => Number(v.source || 0) === Number(src));
+  const keys = all.map(v => v.plateKey);
+  const repeat = k => keys.filter(x => x === k).length;
+
+  const body = screen('تقرير ' + label, `
+    <div class="note grey noprint">
+      <b>كيف تحفظه PDF على الآيفون:</b><br>
+      اضغط «طباعة / حفظ PDF» ← تظهر معاينة الطباعة ← اضغط زر المشاركة ⬆ في أعلاها
+      ← اختر <b>«حفظ في الملفات»</b>. وفي الأندرويد: اختر «حفظ بصيغة PDF» من قائمة الطابعة.
+    </div>
+    <div class="row noprint" style="margin-bottom:12px">
+      <button class="btn sm" id="prt">🖨️ طباعة / حفظ PDF</button>
+      <button class="btn sm grey" id="ph">الصور: مخفية</button>
+    </div>
+    <div id="rep" class="report"></div>`, 'var(--tile-data)');
+
+  let withPhotos = false;
+  const urls = [];
+
+  const draw = async () => {
+    const rows = [];
+    for (const v of list){
+      let img = '';
+      if (withPhotos && v.photo){
+        const b = await DB.photo(v.photo);
+        if (b){ const u = URL.createObjectURL(b); urls.push(u); img = `<img class="rimg" src="${u}" alt="" />`; }
+      }
+      const r = repeat(v.plateKey);
+      rows.push(`<div class="rrow">
+        <div class="rhd"><span class="plate">${esc(v.plate)}</span>
+          <b>${esc(v.driver || '—')}</b>
+          ${r > 1 ? `<span class="rrep">تكرّرت ${r} مرات</span>` : ''}</div>
+        <div class="rgrid">
+          <span>اللون: <b>${esc(v.color || '—')}</b></span>
+          <span>النوع: <b>${esc(v.carType || '—')}</b></span>
+          <span>الموديل: <b>${esc(v.carModel || '—')}</b></span>
+          <span>المادة: <b>${esc(v.material || '—')}</b></span>
+          <span>الكمية: <b>${esc(v.quantity || '—')}</b></span>
+          <span>المنتسب: <b>${esc(v.officer || '—')}</b></span>
+        </div>
+        <div class="rtime">${esc(T.dateTime(v.createdAt))}</div>
+        ${v.notes ? `<div class="rnote">${esc(v.notes)}</div>` : ''}
+        ${img}
+      </div>`);
+    }
+    const uniq = new Set(list.map(v => v.plateKey)).size;
+    const rep = new Set(list.map(v => v.plateKey).filter((k,i,a) => a.indexOf(k) !== i)).size;
+    $('#rep').innerHTML = `
+      <div class="rhead">
+        <div class="rt">تقرير رصد العجلات</div>
+        <div class="rs">${esc(src ? label : 'سيطرة ' + cp)}</div>
+        <div class="rs">حُرّر في ${esc(T.dateTime(Date.now()))}</div>
+      </div>
+      <div class="rsum">
+        <span>عدد السجلات: <b>${list.length}</b></span>
+        <span>لوحات مختلفة: <b>${uniq}</b></span>
+        <span>لوحات متكررة: <b>${rep}</b></span>
+      </div>
+      ${rows.length ? rows.join('') : '<div class="empty">لا توجد سجلات في هذه النسخة.</div>'}
+      <div class="rfoot">راصد — تم صنع التطبيق وتطويره بواسطة أحمد أبو حياة</div>`;
+  };
+  await draw();
+
+  $('#prt').onclick = () => window.print();
+  $('#ph').onclick = async () => {
+    withPhotos = !withPhotos;
+    $('#ph').textContent = withPhotos ? 'الصور: ظاهرة' : 'الصور: مخفية';
+    await draw();
+  };
+  void body;
 }
 
 /* ===================== الإقلاع ===================== */
