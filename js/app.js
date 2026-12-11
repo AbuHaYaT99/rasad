@@ -3,6 +3,27 @@
 import {T, DB, visitPattern, $, $$, h, esc, toast, modal, confirmBox, hashPin, newSalt, alarmBeep, shrinkImage} from './core.js';
 import {COLORS, MATERIALS, CAR_TYPES, GOVS} from './lists.js';
 import {readRasd, writeRasd, isRasdZip, isEncrypted, RasdError, APP_KEY} from './rasd.js';
+import {Vault, setPin as vaultSetPin, unlock as vaultUnlock, hasPin as vaultHasPin,
+        setUnitKey, unitKey, hasUnitKey, unlockWithUnitKey, suggestUnitKey} from './vault.js';
+
+/** مفتاح تشفير الملفات المرسلة: مفتاح الوحدة، وإلا المفتاح القديم. */
+async function fileKey(){ return (await unitKey(DB.meta)) || APP_KEY; }
+
+/** أدوات المخزن التي تحتاجها الخزنة. */
+const META = [DB.meta, DB.setMeta, k => DB.del('meta', k)];
+
+/**
+ * بعد فتح القفل: يُشفّر ما بقي من سجلات وصور نسخة سابقة.
+ * الفتح بطيء عمداً (اشتقاق المفتاح)، فيظهر للمنتسب ما يجري.
+ */
+async function afterUnlock(say = () => {}){
+  try {
+    const n = await DB.plainCount();
+    if (!n) return;
+    say(`تشفير البيانات… 0 من ${n}`);
+    await DB.encryptOld(done => { if (done % 5 === 0 || done === n) say(`تشفير البيانات… ${done} من ${n}`); });
+  } catch (e){ /* تظهر الحالة في الإعدادات */ }
+}
 
 const app = $('#app');
 let stack = [];
@@ -114,41 +135,105 @@ const ICO = {
 
 /* ===================== شاشة القفل والإعداد ===================== */
 async function lockScreen(){
-  const hasPin = await DB.meta('pinHash');
+  const has = await vaultHasPin(DB.meta);
   const checkpoint = await DB.meta('checkpoint');
   if (!checkpoint) return setupScreen();
-  if (!hasPin) return setPinScreen(true);
+  if (!has) return setPinScreen(true);
   const w = h(`<div class="lock">
     <img src="icons/icon-192.png" alt="راصد" />
     <h1>راصد</h1><p>سيطرة ${esc(checkpoint)}</p>
     <input class="pin" id="pin" type="password" inputmode="numeric" maxlength="12" placeholder="••••••" />
     <div class="err" id="e"></div>
     <button class="btn gold" id="ok">دخول</button>
+    <button class="btn" id="forgot" style="margin-top:10px;background:transparent;color:#9aa">نسيت الرمز؟</button>
   </div>`);
   app.appendChild(w);
+  const err = w.querySelector('#e'), box = w.querySelector('#pin'), btn = w.querySelector('#ok');
+  let busy = false;
+
   const tryIn = async () => {
-    const pin = w.querySelector('#pin').value;
-    const salt = await DB.meta('pinSalt','');
-    if (await hashPin(pin, salt) === await DB.meta('pinHash')) reset(mainScreen);
-    else { w.querySelector('#e').textContent = 'الرمز غير صحيح'; w.querySelector('#pin').value = ''; }
+    if (busy) return;
+    const pin = box.value;
+    if (!pin) return;
+
+    // حماية من التخمين: بعد 5 محاولات خاطئة يُقفل الإدخال 30 ثانية،
+    // وتتضاعف المدة إن تكرر، حتى لا تُجرَّب كل الاحتمالات بالآلة.
+    const until = Number(await DB.meta('lockUntil', 0));
+    if (Date.now() < until){
+      err.textContent = `محاولات كثيرة خاطئة. انتظر ${Math.ceil((until - Date.now())/1000)} ثانية`;
+      box.value = ''; return;
+    }
+
+    busy = true; btn.disabled = true;
+    err.textContent = 'جارٍ التحقق…';
+    // مهلة قصيرة ليُرسم النص قبل الاشتقاق البطيء
+    await new Promise(r => setTimeout(r, 30));
+    const ok = await vaultUnlock(...META, pin);
+    if (ok){
+      await DB.setMeta('fails', 0);
+      await DB.setMeta('lockUntil', 0);
+      await afterUnlock(m => { err.textContent = m; });
+      reset(mainScreen);
+      return;
+    }
+    busy = false; btn.disabled = false;
+    box.value = '';
+    const fails = Number(await DB.meta('fails', 0)) + 1;
+    await DB.setMeta('fails', fails);
+    if (fails >= 5){
+      const steps = Math.min(Math.floor(fails / 5), 5);        // 30 ث، دقيقة، دقيقتان…
+      const wait = 30000 * Math.pow(2, steps - 1);
+      await DB.setMeta('lockUntil', Date.now() + wait);
+      err.textContent = `تم إيقاف الإدخال ${Math.round(wait/1000)} ثانية بسبب كثرة المحاولات`;
+    } else {
+      err.textContent = `الرمز غير صحيح (${5 - fails} محاولات متبقية)`;
+    }
   };
-  w.querySelector('#ok').onclick = tryIn;
-  w.querySelector('#pin').onkeydown = e => { if (e.key === 'Enter') tryIn(); };
+  btn.onclick = tryIn;
+  box.onkeydown = e => { if (e.key === 'Enter') tryIn(); };
+
+  w.querySelector('#forgot').onclick = async () => {
+    if (!(await hasUnitKey(DB.meta))) return toast('لا يوجد مفتاح وحدة محفوظ على هذا الجهاز');
+    const k = prompt('اكتب مفتاح الوحدة لفتح بياناتك:');
+    if (!k) return;
+    err.textContent = 'جارٍ التحقق…';
+    await new Promise(r => setTimeout(r, 30));
+    if (await unlockWithUnitKey(DB.meta, k.trim())){
+      await afterUnlock(m => { err.textContent = m; });
+      toast('فُتحت البيانات بمفتاح الوحدة — غيّر رمزك من الإعدادات');
+      reset(mainScreen);
+    } else err.textContent = 'مفتاح الوحدة غير صحيح';
+  };
 }
+
+/** مفتاح الوحدة المُدخل في الإعداد الأول، يُحفظ بعد اختيار الرمز. */
+let pendingUnitKey = null;
 
 async function setupScreen(){
   const w = h(`<div class="lock">
     <img src="icons/icon-192.png" alt="راصد" />
     <h1>راصد</h1><p>الإعداد الأول</p>
     <input class="pin" id="cp" style="letter-spacing:normal;font-size:1.15em" placeholder="اسم السيطرة" />
+    <p style="font-size:.9em;line-height:1.6;margin:14px 0 6px">مفتاح الوحدة: تُشفَّر به النسخ المرسلة بين سيطرات وحدتك.
+      اكتب المفتاح نفسه في كل أجهزة الوحدة. حروف وأرقام إنجليزية، ٦ خانات على الأقل.</p>
+    <input class="pin" id="uk" style="letter-spacing:normal;font-size:1.05em" placeholder="مفتاح الوحدة" />
+    <button class="btn" id="gen" style="margin-top:8px;background:transparent;color:#9aa">توليد مفتاح قوي</button>
     <div class="err" id="e"></div>
     <button class="btn gold" id="ok">متابعة</button>
   </div>`);
   app.appendChild(w);
+  w.querySelector('#gen').onclick = () => { w.querySelector('#uk').value = suggestUnitKey(); };
   w.querySelector('#ok').onclick = async () => {
     const v = w.querySelector('#cp').value.trim();
+    const k = w.querySelector('#uk').value.trim();
     if (v.length < 2){ w.querySelector('#e').textContent = 'اكتب اسم السيطرة'; return; }
+    if (k.length < 6){ w.querySelector('#e').textContent = 'مفتاح الوحدة ٦ خانات على الأقل'; return; }
+    // اشتقاق المفتاح من حروف عربية يختلف بين المتصفح وأندرويد فلا يُفتح الملف
+    if (![...k].every(c => c.charCodeAt(0) > 31 && c.charCodeAt(0) < 127)){
+      w.querySelector('#e').textContent = 'حروف وأرقام إنجليزية فقط'; return;
+    }
     await DB.setMeta('checkpoint', v);
+    pendingUnitKey = k;
     reset(setPinScreen, true);
   };
 }
@@ -168,9 +253,11 @@ async function setPinScreen(first){
     const a = w.querySelector('#p1').value, b = w.querySelector('#p2').value;
     if (a.length < 4){ w.querySelector('#e').textContent = 'الرمز 4 أرقام فأكثر'; return; }
     if (a !== b){ w.querySelector('#e').textContent = 'الرمزان غير متطابقين'; return; }
-    const salt = newSalt();
-    await DB.setMeta('pinSalt', salt);
-    await DB.setMeta('pinHash', await hashPin(a, salt));
+    w.querySelector('#e').textContent = 'جارٍ حفظ الرمز…';
+    await new Promise(r => setTimeout(r, 30));
+    await vaultSetPin(DB.meta, DB.setMeta, a);
+    if (pendingUnitKey){ await setUnitKey(DB.meta, DB.setMeta, pendingUnitKey); pendingUnitKey = null; }
+    await afterUnlock(m => { w.querySelector('#e').textContent = m; });
     toast('تم حفظ الرمز');
     reset(mainScreen);
   };
@@ -872,6 +959,8 @@ async function settingsScreen(){
   const fs = await DB.meta('fontScale', 1);
   const n = (await DB.visits()).length;
   const use = await DB.photoUsage();
+  const plain = await DB.plainCount();
+  const uk = await unitKey(DB.meta);
   const mb = x => (x / 1048576).toFixed(1);
   screen('الإعدادات', `
     <div class="sec">السيطرة</div>
@@ -887,6 +976,26 @@ async function settingsScreen(){
       ${field('تأكيد الرمز الجديد','np2',{type:'password'})}
       <div class="err" id="pe"></div>
       <button class="btn sm" id="savePin">تغيير الرمز</button>
+    </div>
+
+    <div class="sec">التشفير</div>
+    <div class="card">
+      <b>${plain ? 'بعض البيانات غير مشفّرة ⚠️' : 'البيانات مشفّرة داخل الجهاز ✅'}</b>
+      <div class="hint">${plain
+        ? `بقي <b>${plain}</b> سجلاً أو صورة من نسخة سابقة بلا تشفير. اضغط لتشفيرها الآن.`
+        : 'كل السجلات والصور محفوظة مشفّرة بمفتاح يفتحه رمزك، فلا تُقرأ من مخزن المتصفح بغيره.'}</div>
+      ${plain ? '<button class="btn sm" id="encOld">تشفير ما تبقّى</button>' : ''}
+      <div style="height:10px"></div>
+      <b>مفتاح الوحدة</b>
+      <div class="hint">${uk
+        ? `مضبوط: <code style="direction:ltr;display:inline-block">${esc(uk)}</code> — النسخ المرسلة تُشفَّر به.
+           اكتبه نفسه في كل أجهزة وحدتك.`
+        : '⚠️ غير مضبوط: النسخ المرسلة تُشفَّر بمفتاح قديم معروف. اضبطه الآن.'}</div>
+      ${field('مفتاح الوحدة','ukf',{value: uk || ''})}
+      <div class="err" id="uke"></div>
+      <button class="btn sm" id="saveUk">حفظ مفتاح الوحدة</button>
+      <button class="btn sm" id="genUk" style="background:transparent;color:#9aa">توليد مفتاح قوي</button>
+      <div class="fname" id="ukmsg"></div>
     </div>
 
     <div class="sec">التنبيه</div>
@@ -922,7 +1031,7 @@ async function settingsScreen(){
 ٣) مراعاة الأرقام تبقى وسيلة مساعدة، والمسؤولية في التحقق النهائي تقع على المنتسب.
 ٤) الحفاظ على سرية رمز الدخول مسؤولية المستخدم.</div>
       <hr class="sep">
-      <div class="hint">راصد — نسخة الويب 1.0<br>عدد سجلات العجلات: ${n}</div>
+      <div class="hint">راصد — نسخة الويب 2.23<br>عدد سجلات العجلات: ${n}</div>
     </div>
     <div style="text-align:center;color:var(--primary);font-weight:800;margin:16px 0">
       تم صنع التطبيق وتطويره بواسطة أحمد أبو حياة</div>`);
@@ -940,16 +1049,38 @@ async function settingsScreen(){
     const v = val('cp'); if (v.length < 2){ toast('اكتب اسم السيطرة'); return; }
     await DB.setMeta('checkpoint', v); toast('تم الحفظ');
   };
+  if ($('#encOld')) $('#encOld').onclick = async () => {
+    $('#shmsg').textContent = 'جارٍ التشفير…';
+    const n = await DB.encryptOld(d => { $('#shmsg').textContent = `جارٍ التشفير… ${d}`; });
+    toast(`شُفّر ${n} عنصراً`);
+    reset(settingsScreen);
+  };
+  $('#genUk').onclick = () => { $('#ukf').value = suggestUnitKey(); };
+  $('#saveUk').onclick = async () => {
+    const k = $('#ukf').value.trim();
+    if (k.length < 6){ $('#uke').textContent = 'المفتاح ٦ خانات على الأقل'; return; }
+    if (![...k].every(c => c.charCodeAt(0) > 31 && c.charCodeAt(0) < 127)){
+      $('#uke').textContent = 'حروف وأرقام إنجليزية فقط، ليُفتح على الأندرويد أيضاً'; return;
+    }
+    if (!Vault.isOpen){ $('#uke').textContent = 'أدخل رمزك أولاً'; return; }
+    $('#uke').textContent = '';
+    $('#ukmsg').textContent = 'جارٍ الحفظ…';
+    await new Promise(r => setTimeout(r, 30));
+    await setUnitKey(DB.meta, DB.setMeta, k);
+    $('#ukmsg').textContent = '';
+    toast('حُفظ مفتاح الوحدة — اكتبه في كل أجهزة وحدتك');
+    reset(settingsScreen);
+  };
   $('#savePin').onclick = async () => {
-    const salt = await DB.meta('pinSalt','');
-    if (await hashPin(val('op'), salt) !== await DB.meta('pinHash')){
-      $('#pe').textContent = 'الرمز الحالي غير صحيح'; return; }
     if (val('np').length < 4){ $('#pe').textContent = 'الرمز الجديد 4 أرقام فأكثر'; return; }
     if (val('np') !== val('np2')){ $('#pe').textContent = 'الرمزان غير متطابقين'; return; }
-    const ns = newSalt();
-    await DB.setMeta('pinSalt', ns);
-    await DB.setMeta('pinHash', await hashPin(val('np'), ns));
-    $('#pe').textContent = ''; toast('تم تغيير الرمز');
+    $('#pe').textContent = 'جارٍ التحقق…';
+    await new Promise(r => setTimeout(r, 30));
+    if (!(await vaultUnlock(...META, val('op')))){
+      $('#pe').textContent = 'الرمز الحالي غير صحيح'; return; }
+    // الخزنة مفتوحة: يُعاد تغليف مفتاح البيانات نفسه، فلا تُمسّ أي سجلة
+    await vaultSetPin(DB.meta, DB.setMeta, val('np'));
+    $('#pe').textContent = ''; toast('تم تغيير الرمز — بياناتك كما هي');
   };
   $('#snd').onchange = async e => { await DB.setMeta('alarmSound', e.target.checked); if (e.target.checked) alarmBeep(1); };
   onChips('fs', async k => { await DB.setMeta('fontScale', +k); applyFont(+k); });
@@ -1058,7 +1189,7 @@ async function dataScreen(){
           const high = hits.some(x => Number(x.w.priority) === 1);
           return shrinkImage(blob, high ? 1400 : 1000, high ? 0.80 : 0.62);
         },
-      }, APP_KEY, (i, n) => { if (i % 5 === 0 || i === n) say(`جارٍ تجهيز الملف… ${i} من ${n}`); });
+      }, await fileKey(), (i, n) => { if (i % 5 === 0 || i === n) say(`جارٍ تجهيز الملف… ${i} من ${n}`); });
 
       const name = `rasd-${new Date().toISOString().slice(0,10)}.rasd`;
       const blob = new Blob([bytes], {type:'application/octet-stream'});
@@ -1067,7 +1198,7 @@ async function dataScreen(){
       const done = `✔ جُهّز الملف: <bdi dir="ltr">${esc(name)}</bdi><br>` +
         `${visits.length} سجلاً • ${mb} ميغابايت<br>` +
         (pics ? `مع ${pics} صورة` : 'بلا صور') +
-        '<br>الملف مُشفّر، ويفتحه المستلم برمز دخول تطبيقه هو — بلا كلمة مرور.';
+        '<br>الملف مُشفّر بمفتاح وحدتكم، ويفتحه تلقائياً كل جهاز ضُبط عليه المفتاح نفسه — بلا كلمة مرور.';
 
       if (navigator.canShare?.({files:[file]})){
         await navigator.share({files:[file], title:'نسخة راصد'}).catch(()=>{});
@@ -1120,8 +1251,12 @@ async function dataScreen(){
   /** ملف الأندرويد: أرشيف .rasd، قد يكون محمياً بكلمة مرور. */
   async function readAndroidFile(bytes, fileName){
     try {
-      return await readRasd(bytes, APP_KEY);
+      return await readRasd(bytes, await fileKey());
     } catch (err) {
+      // ملف أُرسل قبل ضبط مفتاح الوحدة: يُجرَّب المفتاح القديم
+      if (err instanceof RasdError && err.code === 'bad-password'){
+        try { return await readRasd(bytes, APP_KEY); } catch { /* ليس هو أيضاً */ }
+      }
       // نسخة قديمة شفّرها المرسل بكلمة مرور اختارها
       if (err instanceof RasdError && (err.code === 'needs-password' || err.code === 'bad-password')){
         const pw = await askPassword(fileName);

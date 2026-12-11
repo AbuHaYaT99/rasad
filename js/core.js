@@ -1,6 +1,8 @@
 /* راصد — الأساس: توحيد النصوص، قاعدة البيانات داخل الهاتف، وأدوات الواجهة.
    كل البيانات تبقى داخل الجهاز ولا تُرسل إلى أي خادم. */
 
+import { Vault, seal, unseal } from './vault.js';
+
 /* ===================== توحيد النصوص (نفس منطق نسخة أندرويد) ===================== */
 export const T = {
   westernDigits(s){
@@ -124,14 +126,48 @@ function req(r){
   return new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 }
 
+/*
+ * كل ما يُحفظ في المتصفح يُحفظ مشفّراً: السجلات والصور والإعدادات.
+ * الصف المحفوظ لا يحمل إلا رقمه و«الحمولة» المشفّرة، فلو فُتح مخزن
+ * المتصفح لم يُقرأ منه رقم لوحة ولا اسم سائق ولا ملاحظة.
+ *
+ * تُستثنى أقفال الخزنة نفسها (أغلفة مفتاح البيانات): هي الأقفال، ولا
+ * يُقرأ منها شيء بغير الرمز أو مفتاح الوحدة.
+ */
+const SEALED = ['visits','watch','quota','datasets'];
+
+async function sealRow(store, o){
+  if (!SEALED.includes(store) || !Vault.isOpen) return o;
+  const {id, ...rest} = o;
+  const e = await seal(Vault.key(), new TextEncoder().encode(JSON.stringify(rest)));
+  return id === undefined || id === null ? {e} : {id, e};
+}
+
+async function openRow(store, o){
+  if (!o || !o.e) return o;                 // سجل قديم غير مشفّر
+  if (!Vault.isOpen) return null;
+  const raw = await unseal(Vault.key(), o.e);
+  if (!raw) return null;
+  return Object.assign({id: o.id}, JSON.parse(new TextDecoder().decode(raw)));
+}
+
 export const DB = {
-  async all(store){ return (await req((await tx(store)).getAll())) || []; },
-  async get(store, id){ return await req((await tx(store)).get(id)); },
+  async all(store){
+    const rows = (await req((await tx(store)).getAll())) || [];
+    if (!SEALED.includes(store)) return rows;
+    const out = [];
+    for (const r of rows){ const o = await openRow(store, r); if (o) out.push(o); }
+    return out;
+  },
+  async get(store, id){
+    const r = await req((await tx(store)).get(id));
+    return SEALED.includes(store) ? await openRow(store, r) : r;
+  },
   async put(store, obj){
     // مفتاح غير معرّف يعني سجلاً جديداً: يُحذف ليولّده المتصفح بنفسه
     const o = Object.assign({}, obj);
     if (o.id === undefined || o.id === null) delete o.id;
-    return await req((await tx(store, 'readwrite')).put(o));
+    return await req((await tx(store, 'readwrite')).put(await sealRow(store, o)));
   },
   async del(store, id){ return await req((await tx(store, 'readwrite')).delete(id)); },
   async clear(store){ return await req((await tx(store, 'readwrite')).clear()); },
@@ -141,19 +177,68 @@ export const DB = {
   async setMeta(k, v){ return DB.put('meta', {k, v}); },
 
   /* ---- الصور ---- */
-  async putPhoto(blob){ return await req((await tx('photos','readwrite')).add({blob})); },
-  async photo(id){ const p = await DB.get('photos', id); return p ? p.blob : null; },
+  async putPhoto(blob){
+    if (!Vault.isOpen) return await req((await tx('photos','readwrite')).add({blob}));
+    const e = await seal(Vault.key(), new Uint8Array(await blob.arrayBuffer()));
+    return await req((await tx('photos','readwrite')).add({e, n: e.length}));
+  },
+  async photo(id){
+    const p = await req((await tx('photos')).get(id));
+    if (!p) return null;
+    if (p.blob) return p.blob;                     // صورة قديمة غير مشفّرة
+    if (!Vault.isOpen) return null;
+    const raw = await unseal(Vault.key(), p.e);
+    return raw ? new Blob([raw], {type:'image/jpeg'}) : null;
+  },
+
+  /**
+   * يُشفّر ما بقي من صور وسجلات نسخة سابقة غير مشفّرة.
+   * يُستدعى بعد فتح القفل. يُرجع عدد ما شُفّر.
+   */
+  async encryptOld(onProgress = () => {}){
+    if (!Vault.isOpen) return 0;
+    let done = 0;
+    for (const store of SEALED){
+      const rows = (await req((await tx(store)).getAll())) || [];
+      for (const r of rows){
+        if (r.e) continue;
+        await req((await tx(store, 'readwrite')).put(await sealRow(store, r)));
+        done++; onProgress(done);
+      }
+    }
+    const photos = (await req((await tx('photos')).getAll())) || [];
+    for (const p of photos){
+      if (!p.blob) continue;
+      const e = await seal(Vault.key(), new Uint8Array(await p.blob.arrayBuffer()));
+      await req((await tx('photos','readwrite')).put({id: p.id, e, n: e.length}));
+      done++; onProgress(done);
+    }
+    return done;
+  },
+
+  /** كم بقي غير مشفّر؟ */
+  async plainCount(){
+    let n = 0;
+    for (const store of SEALED){
+      const rows = (await req((await tx(store)).getAll())) || [];
+      n += rows.filter(r => !r.e).length;
+    }
+    const photos = (await req((await tx('photos')).getAll())) || [];
+    n += photos.filter(p => p.blob).length;
+    return n;
+  },
 
   /** حجم كل الصور المحفوظة، وعدد ما بقي منها كبيراً. */
   async photoUsage(){
-    const all = await DB.all('photos');
-    let bytes = 0, big = 0;
+    const all = (await req((await tx('photos')).getAll())) || [];
+    let bytes = 0, big = 0, plain = 0;
     for (const p of all){
-      const n = p.blob?.size || 0;
+      const n = p.blob?.size || p.n || 0;
       bytes += n;
       if (n > BIG_PHOTO) big++;
+      if (p.blob) plain++;
     }
-    return {count: all.length, bytes, big};
+    return {count: all.length, bytes, big, plain};
   },
 
   /**
@@ -162,14 +247,21 @@ export const DB = {
    * فيمتلئ الهاتف. يعمل على دفعات ويُكمل من حيث توقّف إن قُطع.
    */
   async shrinkOldPhotos(shrink, onProgress = () => {}){
-    const all = (await DB.all('photos')).filter(p => (p.blob?.size || 0) > BIG_PHOTO);
+    const rows = (await req((await tx('photos')).getAll())) || [];
+    const all = rows.filter(p => (p.blob?.size || p.n || 0) > BIG_PHOTO);
     let done = 0, saved = 0;
     for (const p of all){
       try{
-        const small = await shrink(p.blob, 1600, 0.88);
-        if (small && small.size < p.blob.size){
-          saved += p.blob.size - small.size;
-          await DB.put('photos', {id: p.id, blob: small});
+        const before = p.blob?.size || p.n || 0;
+        const blob = await DB.photo(p.id);
+        if (!blob) { onProgress(++done, all.length); continue; }
+        const small = await shrink(blob, 1600, 0.88);
+        if (small && small.size < blob.size){
+          const e = Vault.isOpen
+            ? await seal(Vault.key(), new Uint8Array(await small.arrayBuffer())) : null;
+          await req((await tx('photos','readwrite')).put(
+            e ? {id: p.id, e, n: e.length} : {id: p.id, blob: small}));
+          saved += before - (e ? e.length : small.size);
         }
       }catch{ /* صورة تالفة: تُترك كما هي ولا يتوقف الباقي */ }
       onProgress(++done, all.length);
