@@ -846,7 +846,7 @@ async function quotaScreen(){
     else if (kd === '2') list = list.filter(q => Number(q.kind || 1) > 1);
     const s = val('q');
     if (s) list = list.filter(q => [q.holder, q.number, q.extra, q.gov, q.station, q.destination,
-      q.material, q.docNumber, q.notes, q.addedBy]
+      q.material, q.amount, q.docNumber, q.notes, q.addedBy]
       .some(x => (x || '').toString().includes(s)));
     const pledges = list.filter(q => Number(q.kind || 1) > 1).length;
     $('#cnt').textContent = list.length
@@ -854,10 +854,11 @@ async function quotaScreen(){
     $('#list').innerHTML = list.length ? list.map(q => {
       const kind = Number(q.kind || 1);
       const col = kind > 1 ? 'var(--pledge)' : 'var(--quota)';
-      const body = [q.station && 'المحطة أو المكان: ' + q.station,
+      const body = [
+        [q.material, q.amount && 'الكمية: ' + q.amount].filter(Boolean).join('  •  '),
+        q.station && 'المحطة أو المكان: ' + q.station,
         q.destination && 'إلى: ' + q.destination, q.notes,
-        [q.material, q.amount && 'الكمية: ' + q.amount,
-         q.docNumber && 'كتاب رقم: ' + q.docNumber].filter(Boolean).join('  •  ')]
+        q.docNumber && 'كتاب رقم: ' + q.docNumber]
         .filter(Boolean).join('\n');
       const shots = [q.idPhoto && (kind === 3 ? 'صورة المتعهّد' : 'الهوية'),
         q.proofPhoto && (kind > 1 ? 'ورقة التعهّد' : 'إثبات الحصة')].filter(Boolean);
@@ -937,6 +938,12 @@ async function quotaEditScreen(arg){
       ${field('إلى أين تذهب','dest',{value: d.destination || ''})}`
      : field('المكان', 'station', {value: d.station || ''})}
 
+    <div class="sec">المادة والكمية</div>
+    <div class="row">
+      <div>${picker('نوع المادة','material',MATERIALS, d.material || '')}</div>
+      <div>${field('الكمية (لتر)','amount',{value: d.amount || ''})}</div>
+    </div>
+
     <div class="sec">رقم العجلة</div>
     ${chipRow('kind', [['new','لوحة جديدة'],['old','لوحة قديمة']], d.kind2 === 'old' ? 'old' : 'new')}
     <div id="plateNew">
@@ -970,9 +977,7 @@ async function quotaEditScreen(arg){
     <div class="sec">ملاحظات واسم المنتسب</div>
     ${field('تفاصيل إضافية','notes',{area:true, value: d.notes || ''})}
     ${field('اسم المنتسب','by',{value: d.addedBy || officer})}
-    ${d.material || d.amount || d.docNumber
-      ? `<div class="hint">من تسجيل سابق: ${esc([d.material, d.amount && 'الكمية: ' + d.amount,
-          d.docNumber && 'كتاب رقم: ' + d.docNumber].filter(Boolean).join('  •  '))}</div>` : ''}
+    ${d.docNumber ? `<div class="hint">من تسجيل سابق: كتاب رقم ${esc(d.docNumber)}</div>` : ''}
     <div class="err" id="err"></div>
     ${written ? '<button class="btn pledge" id="print" style="margin-top:10px">حفظ وطباعة التعهّد A4</button>' : ''}
     <div class="row" style="margin-top:10px">
@@ -980,6 +985,7 @@ async function quotaEditScreen(arg){
       <button class="btn quota" id="save" style="flex:2">${written ? 'حفظ بلا طباعة' : 'حفظ'}</button>
     </div>`, col);
 
+  await wirePicker('material','materials',MATERIALS);
   await wirePicker('govO','governorates',GOVS);
 
   /* ---- اللوحة بنظام فحص العجلات نفسه ---- */
@@ -1056,10 +1062,11 @@ async function quotaEditScreen(arg){
       idPhoto, proofPhoto,
       receivedAt: val('got') ? new Date(val('got')).getTime() : 0,
       station: val('station'), destination: quota ? val('dest') : '',
+      material: val('material'), amount: val('amount'),
       notes: val('notes'), addedBy: val('by'),
       createdAt: q ? q.createdAt : Date.now(),
-      // ما سُجّل قبل تعديل القائمة يبقى كما هو
-      material: d.material || '', amount: d.amount || '', docNumber: d.docNumber || '',
+      // رقم الكتاب لم يعد يُدخَل، وما سُجّل منه سابقاً يبقى كما هو
+      docNumber: d.docNumber || '',
     };
     const saved = await DB.addQuota(rec);
     if (val('by')) await DB.setMeta('lastOfficer', val('by'));
@@ -1110,6 +1117,8 @@ async function pledgePrintScreen(id){
     ['اسم المتعهّد', q.holder || '—'],
     plate && ['رقم العجلة', plate],
     plate && ['نوع اللوحة', q.kind2 === 'old' ? 'قديمة' : 'جديدة'],
+    q.material && ['نوع المادة', q.material],
+    q.amount && ['الكمية', q.amount],
     q.station && ['المحطة أو المكان', q.station],
     q.destination && ['إلى أين يذهب', q.destination],
     q.receivedAt && ['تاريخ الاستلام', T.dateOnly(q.receivedAt)],
