@@ -23,6 +23,11 @@ export const Vault = {
   get isOpen(){ return dek !== null; },
   key(){ if (!dek) throw new Error('الخزنة مقفلة'); return dek; },
   close(){ dek = null; },
+  /**
+   * يضع مفتاح بيانات فُتح بطريق آخر (البصمة / Face ID) في الذاكرة.
+   * الغلاف الذي جاء منه مشروط بتحقّق الجهاز من صاحبه.
+   */
+  openWithKey(bytes){ dek = new Uint8Array(bytes); },
   /** للفحص فقط. */
   openForTest(bytes){ dek = new Uint8Array(bytes); },
 };
@@ -84,9 +89,13 @@ export async function unseal(key, blob){
  * تغليف مفتاح البيانات فقط. والرمز الصحيح وحده يشتقّ النصف الخاص
  * فيفتح ما غُلّف به، فتُسترجع بيانات أي جهاز نُسي رمزه.
  */
-const MASTER_X = '965a88a95273e1f11ced404648b476760697915d1711604eed683af9a5cb2a40';
-const MASTER_Y = '02aa6b211e825aacb752d9ce841839cc6cbea886085103e9d15a0202fe09a07e';
+const MASTER_X = 'd7ae0fb74360c79964305eeac70c427859e844e65a5bb75773398b072aa155c4';
+const MASTER_Y = 'b0382abbb8f1ad8a627967f1314ed8daafebf280930f0eafaedea972a793cece';
 const MASTER_SALT = 'rasd-master-ec-v1';
+/** بصمة قصيرة تميّز هذا المفتاح العام، فيُعاد التغليف إن تغيّر. */
+export async function masterTag(){
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(MASTER_X + ':' + MASTER_Y))).slice(0,8);
+}
 const CURVE_N = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
 
 const b64u = b => btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -147,7 +156,7 @@ export async function masterOpen(pin, blob){
  * الأقفال. لا يُقرأ منها مفتاح البيانات بغير الرمز أو مفتاح الوحدة.
  */
 
-export const VAULT_KEYS = ['dekPin','saltPin','dekMaster','pinLen'];
+export const VAULT_KEYS = ['dekPin','saltPin','dekMaster','masterTag','pinLen'];
 
 /** يُنشئ مفتاح بيانات جديداً إن لم يوجد، ويُغلّفه بالرمز. */
 export async function setPin(meta, setMeta, pin){
@@ -156,8 +165,9 @@ export async function setPin(meta, setMeta, pin){
   await setMeta('saltPin', hex(salt));
   await setMeta('dekPin', hex(await seal(await kek(pin, salt), dek)));
   await setMeta('pinLen', pin.length);
-  // غلاف المفتاح الرئيسي يُكتب مرة واحدة، ليفتح الآمر الجهاز إن نُسي الرمز
-  if (!(await meta('dekMaster'))) await setMeta('dekMaster', hex(await masterSeal(dek)));
+  // غلاف المفتاح الرئيسي، ليفتح الآمر الجهاز إن نُسي الرمز
+  await setMeta('dekMaster', hex(await masterSeal(dek)));
+  await setMeta('masterTag', await masterTag());
   return dek;
 }
 
@@ -178,8 +188,11 @@ export async function unlock(meta, setMeta, delMeta, pin){
     const d = await unseal(await kek(pin, unhex(salt)), unhex(wrap));
     if (d){
       dek = d;
-      // أجهزة حُفظ رمزها قبل إضافة المفتاح الرئيسي
-      if (!(await meta('dekMaster'))) await setMeta('dekMaster', hex(await masterSeal(dek)));
+      // أجهزة حُفظ رمزها قبل إضافة المفتاح الرئيسي، أو قبل تغييره
+      if (!(await meta('dekMaster')) || (await meta('masterTag')) !== (await masterTag())){
+        await setMeta('dekMaster', hex(await masterSeal(dek)));
+        await setMeta('masterTag', await masterTag());
+      }
       return 'pin';
     }
     // الرمز الرئيسي: يفتح أي جهاز مهما كان رمز المنتسب

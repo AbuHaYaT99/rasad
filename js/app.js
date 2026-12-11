@@ -4,6 +4,7 @@ import {T, DB, visitPattern, $, $$, h, esc, toast, modal, confirmBox, hashPin, n
 import {COLORS, MATERIALS, CAR_TYPES, GOVS} from './lists.js';
 import {readRasd, writeRasd, isRasdZip, isEncrypted, RasdError, APP_KEY} from './rasd.js';
 import {Vault, setPin as vaultSetPin, unlock as vaultUnlock, hasPin as vaultHasPin} from './vault.js';
+import * as Bio from './bio.js';
 
 /** أدوات المخزن التي تحتاجها الخزنة. */
 const META = [DB.meta, DB.setMeta, k => DB.del('meta', k)];
@@ -143,10 +144,41 @@ async function lockScreen(){
     <input class="pin" id="pin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••" />
     <div class="err" id="e"></div>
     <button class="btn gold" id="ok">دخول</button>
+    <button class="btn bio" id="bio" hidden>الدخول بالبصمة</button>
   </div>`);
   app.appendChild(w);
   const err = w.querySelector('#e'), box = w.querySelector('#pin'), btn = w.querySelector('#ok');
   let busy = false;
+
+  /* الدخول بالبصمة: مفتاح البيانات يُفتح بسرّ عند الجهاز بعد تحقّقه
+     من صاحبه، فلا يُشتق من الرمز ولا يُحفظ الرمز */
+  const bioBtn = w.querySelector('#bio');
+  const bioOn = await Bio.enabled(DB.meta) && await Bio.available();
+  if (bioOn){
+    bioBtn.hidden = false;
+    const byBio = async () => {
+      if (busy) return;
+      const until = Number(await DB.meta('lockUntil', 0));
+      if (Date.now() < until){
+        err.textContent = `تم إيقاف الإدخال مؤقتاً. انتظر ${Math.ceil((until - Date.now())/1000)} ثانية`;
+        return;
+      }
+      busy = true; bioBtn.disabled = true; btn.disabled = true;
+      try {
+        if (await Bio.unlock(...META)){
+          await DB.setMeta('fails', 0);
+          await DB.setMeta('lockUntil', 0);
+          await afterUnlock(m => { err.textContent = m; });
+          reset(mainScreen);
+          return;
+        }
+      } catch (e){ err.textContent = e.message || 'تعذّر فتح البصمة'; }
+      busy = false; bioBtn.disabled = false; btn.disabled = false;
+    };
+    bioBtn.onclick = byBio;
+    // تُطلب فوراً، فلا يحتاج المنتسب إلى ضغطة زائدة
+    setTimeout(byBio, 300);
+  }
 
   const tryIn = async () => {
     if (busy) return;
@@ -1283,6 +1315,13 @@ async function settingsScreen(){
       <button class="btn sm" id="savePin">تغيير الرمز</button>
     </div>
 
+    <div class="sec">الدخول بالبصمة</div>
+    <div class="card" style="display:flex;align-items:center;gap:12px">
+      <div style="flex:1"><b>الدخول بالبصمة أو بصمة الوجه</b>
+        <div class="hint" id="bioNote" style="margin:2px 0 0">جارٍ الفحص…</div></div>
+      <input type="checkbox" id="bioSw" style="width:28px;height:28px" disabled />
+    </div>
+
     <div class="sec">التشفير</div>
     <div class="card">
       <b>${plain ? 'بعض البيانات غير مشفّرة ⚠️' : 'البيانات مشفّرة داخل الجهاز ✅'}</b>
@@ -1330,10 +1369,12 @@ async function settingsScreen(){
 ٣) مراعاة الأرقام تبقى وسيلة مساعدة، والمسؤولية في التحقق النهائي تقع على المنتسب.
 ٤) الحفاظ على سرية رمز الدخول مسؤولية المستخدم.</div>
       <hr class="sep">
-      <div class="hint">راصد — نسخة الويب 2.26<br>عدد سجلات العجلات: ${n}</div>
+      <div class="hint">راصد — نسخة الويب 2.27<br>عدد سجلات العجلات: ${n}</div>
     </div>
     <div style="text-align:center;color:var(--primary);font-weight:800;margin:16px 0">
-      تم صنع التطبيق وتطويره بواسطة أحمد أبو حياة</div>`);
+      تم صنع التطبيق وتطويره بواسطة<br>
+      <b>شرطي أول أحمد محمد سعيد</b><br>
+      شعبة استخبارات شرطة الطاقة — اللواء الأول</div>`);
 
   $('#shrink')?.addEventListener('click', async () => {
     const btn = $('#shrink'); btn.disabled = true;
@@ -1365,8 +1406,37 @@ async function settingsScreen(){
     await vaultSetPin(DB.meta, DB.setMeta, val('np'));
     $('#pe').textContent = ''; toast('تم تغيير الرمز — بياناتك كما هي');
   };
+  await showBio();
+  $('#bioSw').onchange = async e => {
+    const on = e.target.checked;
+    $('#bioSw').disabled = true;
+    try {
+      if (on){
+        if (await Bio.enable(...META, await DB.meta('checkpoint','راصد'))) toast('تم تفعيل الدخول بالبصمة');
+      } else {
+        await Bio.disable(META[2]);
+        toast('تم إيقاف الدخول بالبصمة');
+      }
+    } catch (err){ toast(err.message || 'تعذّر تفعيل البصمة'); }
+    await showBio();
+  };
   $('#snd').onchange = async e => { await DB.setMeta('alarmSound', e.target.checked); if (e.target.checked) alarmBeep(1); };
   onChips('fs', async k => { await DB.setMeta('fontScale', +k); applyFont(+k); });
+}
+
+/** حالة البصمة: مفعّلة؟ متاحة في هذا الجهاز أصلاً؟ */
+async function showBio(){
+  const sw = $('#bioSw'), note = $('#bioNote');
+  if (!sw) return;
+  const on = await Bio.enabled(DB.meta);
+  const can = await Bio.available();
+  sw.checked = on;
+  sw.disabled = !(on || can);
+  note.innerHTML = on
+    ? 'مفعّل. بصمة صاحب الجهاز وحدها تفتح السجلات، ورمزك يبقى يعمل.'
+    : can
+      ? 'بدل كتابة الرمز في كل مرة. الرمز يبقى يعمل دائماً. يحتاج Safari على iOS 18 أو أحدث.'
+      : await Bio.reason();
 }
 
 function applyFont(scale){ document.documentElement.style.setProperty('--fs', scale); }
@@ -1799,7 +1869,7 @@ async function reportScreen(src = 0){
         <span>لوحات متكررة: <b>${rep}</b></span>
       </div>
       ${rows.length ? rows.join('') : '<div class="empty">لا توجد سجلات في هذه النسخة.</div>'}
-      <div class="rfoot">راصد — تم صنع التطبيق وتطويره بواسطة أحمد أبو حياة</div>`;
+      <div class="rfoot">راصد — صنعه وطوّره شرطي أول أحمد محمد سعيد — شعبة استخبارات شرطة الطاقة، اللواء الأول</div>`;
   };
   await draw();
 

@@ -260,3 +260,10 @@ hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
   .rrow{page-break-inside:avoid}
   .pA4{padding:0;page-break-after:avoid}
 }
+
+/* زر الدخول بالبصمة في شاشة القفل */
+.btn.bio{
+  margin-top:10px; background:transparent; color:var(--accent);
+  border:2px solid var(--accent); font-weight:800;
+}
+.btn.bio::before{ content:'☝'; margin-inline-end:8px; font-size:1.2em; }
