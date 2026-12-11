@@ -2,7 +2,7 @@
    تعمل بدون إنترنت، وكل البيانات والصور تبقى داخل الهاتف. */
 import {T, DB, visitPattern, $, $$, h, esc, toast, modal, confirmBox, hashPin, newSalt, alarmBeep} from './core.js';
 import {COLORS, MATERIALS, CAR_TYPES, GOVS} from './lists.js';
-import {readRasd, isRasdZip, isEncrypted, RasdError} from './rasd.js';
+import {readRasd, writeRasd, isRasdZip, isEncrypted, RasdError} from './rasd.js';
 
 const app = $('#app');
 let stack = [];
@@ -948,15 +948,19 @@ async function dataScreen(){
     <div class="card">
       <b>نسختي</b>
       <div class="hint">عجلات: ${mine.length} • توصيات: ${(await DB.all('watch')).filter(x => !Number(x.source||0)).length} • حصص وتعهدات: ${(await DB.all('quota')).filter(x => !Number(x.source||0)).length}</div>
-      <button class="btn sm" id="exp">💾 حفظ نسخة في ملف</button>
+      <button class="btn sm" id="exp">💾 تجهيز ملف للإرسال (مع الصور)</button>
       <button class="btn sm out" id="pdf" style="margin-top:8px">🖨️ تقرير PDF للقراءة والطباعة</button>
       <div class="fname" id="ename"></div>
     </div>
 
     <div class="card">
       <b>استلام نسخة</b>
-      <div class="hint">يقبل ملفات <bdi dir="ltr">.rasd</bdi> من هواتف الأندرويد (مع الصور)
-        وملفات <bdi dir="ltr">.json</bdi> من الآيفون.</div>
+      <div class="hint">يقبل ملفات <bdi dir="ltr">.rasd</bdi> و<bdi dir="ltr">.json</bdi> من الأندرويد والآيفون، مع الصور.</div>
+      <div class="hint" style="background:#F1F6F3;border-radius:12px;padding:10px;margin-bottom:10px">
+        <b>من واتساب على الآيفون:</b> انقر الملف في المحادثة ← زر المشاركة ⬆️
+        ← «حفظ في الملفات»، ثم عد إلى هنا واختره.
+        <br>نظام الآيفون لا يسمح لتطبيق من المتصفح بفتح الملف مباشرة من واتساب.
+      </div>
       <input type="file" id="imp" hidden />
       <button class="filebtn" id="pick">📂 اختر ملف النسخة</button>
       <div class="fname" id="fname"></div>
@@ -1000,25 +1004,68 @@ async function dataScreen(){
   $('#pdf').onclick = () => go(reportScreen, 0);
 
   $('#exp').onclick = async () => {
-    const data = {
-      app: 'rasd', version: 2,
-      exportId: await myExportId(),
-      exportedAt: Date.now(),
-      checkpoint: await DB.meta('checkpoint',''),
-      visits: (await DB.visits('mine')).map(v => Object.assign({}, v, {photo: 0, id: undefined, source: 0})),
-      watch: (await DB.all('watch')).filter(x => !Number(x.source||0)).map(w => Object.assign({}, w, {id: undefined})),
-      quota: (await DB.all('quota')).filter(x => !Number(x.source||0)).map(q => Object.assign({}, q, {id: undefined})),
-    };
-    const blob = new Blob([JSON.stringify(data)], {type:'application/json'});
-    const name = `rasd-${new Date().toISOString().slice(0,10)}.json`;
-    const file = new File([blob], name, {type:'application/json'});
-    if (navigator.canShare?.({files:[file]})) { navigator.share({files:[file], title:'نسخة راصد'}).catch(()=>{}); return; }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = name; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    $('#ename').innerHTML = '✔ حُفظ الملف: <bdi dir="ltr">' + esc(name) + '</bdi>';
-    toast('حُفظت النسخة');
+    const visits = await DB.visits('mine');
+    if (!visits.length){ toast('لا توجد سجلات في نسختك'); return; }
+    const pw = await askExportPassword(visits.length);
+    if (pw === null) return;
+
+    const say = t => { $('#ename').textContent = t; };
+    say('جارٍ تجهيز الملف…');
+    try{
+      const {bytes} = await writeRasd({
+        exportId: await myExportId(),
+        checkpoint: await DB.meta('checkpoint',''),
+        visits,
+        watch: (await DB.all('watch')).filter(x => !Number(x.source||0)),
+        quota: (await DB.all('quota')).filter(x => !Number(x.source||0)),
+        photoOf: v => Number(v.photo) ? DB.photo(Number(v.photo)) : null,
+      }, pw, (i, n) => { if (i % 5 === 0 || i === n) say(`جارٍ تجهيز الملف… ${i} من ${n}`); });
+
+      const name = `rasd-${new Date().toISOString().slice(0,10)}.rasd`;
+      const blob = new Blob([bytes], {type:'application/octet-stream'});
+      const file = new File([blob], name, {type:'application/octet-stream'});
+      const mb = (blob.size / 1048576).toFixed(1);
+      const pics = visits.filter(v => Number(v.photo)).length;
+      const done = `✔ جُهّز الملف: <bdi dir="ltr">${esc(name)}</bdi><br>` +
+        `${visits.length} سجلاً${pics ? ` و${pics} صورة` : ' بلا صور'} • ${mb} ميغابايت` +
+        (pw ? '<br>الملف محمي بكلمة مرور — أخبر المستلم بها في رسالة منفصلة.' : '');
+
+      if (navigator.canShare?.({files:[file]})){
+        await navigator.share({files:[file], title:'نسخة راصد'}).catch(()=>{});
+        $('#ename').innerHTML = done;
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      $('#ename').innerHTML = done;
+      toast('حُفظت النسخة');
+    }catch(err){
+      say('✗ تعذّر تجهيز الملف: ' + (err.message || ''));
+    }
   };
+
+  /** كلمة مرور اختيارية للملف؛ تُرجع '' لملف بلا تشفير و null عند الإلغاء. */
+  function askExportPassword(count){
+    return new Promise(resolve => {
+      const m = modal(`
+        <h2>كلمة مرور للملف</h2>
+        <div class="hint">سيُجهَّز ملف فيه ${count} سجلاً مع صور العجلات، يفتحه الأندرويد والآيفون.<br>
+          للحماية يُفضّل وضع كلمة مرور، وتُخبر المستلم بها في رسالة منفصلة لا في نفس المحادثة.</div>
+        <input class="inp" type="password" id="epw" autocomplete="off" placeholder="كلمة المرور (اختياري)" />
+        <div style="display:flex;gap:8px;margin-top:12px">
+          <button class="btn" id="eok" style="flex:1">تجهيز الملف</button>
+          <button class="btn out" id="eno" style="flex:1">إلغاء</button>
+        </div>`);
+      const done = v => { m.close(); resolve(v); };
+      $('#eok').onclick = () => {
+        const v = $('#epw').value;
+        if (v && v.length < 4){ toast('كلمة المرور قصيرة (4 أحرف على الأقل)'); return; }
+        done(v);
+      };
+      $('#eno').onclick = () => done(null);
+    });
+  }
 
   $('#pick').onclick = () => $('#imp').click();
   $('#imp').onchange = async e => {

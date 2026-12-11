@@ -139,8 +139,163 @@ export async function readRasd(bytes, password){
     addedBy: w.addedBy || '', createdAt: Number(w.createdAt) || 0,
   })) : [];
 
+  const qf = files.get('quota.json');
+  const quota = qf ? JSON.parse(text(qf)) : [];
+
   return {
     exportId: String(m.exportId || ''), checkpoint: String(m.checkpoint || ''),
-    exportedAt: Number(m.exportedAt) || 0, visits, watch, photos,
+    exportedAt: Number(m.exportedAt) || 0, visits, watch, quota, photos,
   };
+}
+
+/* ===================== كتابة ملف .rasd ===================== */
+
+const CRC = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++){
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(u8){
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+/**
+ * يبني أرشيف ZIP بطريقة «مخزَّن» (بلا ضغط).
+ * الصور JPEG مضغوطة أصلاً، وملفات النص صغيرة، فالضغط لا يوفّر شيئاً يُذكر
+ * ويُبقي الكود بسيطاً وسريعاً على الهاتف.
+ * @param entries [اسم, بايتات][]
+ */
+function zipStored(entries){
+  const enc = new TextEncoder();
+  const parts = [], dir = [];
+  let offset = 0;
+
+  for (const [name, data] of entries){
+    const nb = enc.encode(name), crc = crc32(data);
+    const local = new Uint8Array(30 + nb.length);
+    const dv = new DataView(local.buffer);
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);                       // أقل إصدار يفك الأرشيف
+    dv.setUint16(6, 0x0800, true);                   // الأسماء بترميز UTF-8
+    dv.setUint16(8, 0, true);                        // مخزَّن
+    dv.setUint32(14, crc, true);
+    dv.setUint32(18, data.length, true);
+    dv.setUint32(22, data.length, true);
+    dv.setUint16(26, nb.length, true);
+    local.set(nb, 30);
+    parts.push(local, data);
+
+    const cen = new Uint8Array(46 + nb.length);
+    const cv = new DataView(cen.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nb.length, true);
+    cv.setUint32(42, offset, true);
+    cen.set(nb, 46);
+    dir.push(cen);
+
+    offset += local.length + data.length;
+  }
+
+  const dirSize = dir.reduce((a, d) => a + d.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, dirSize, true);
+  ev.setUint32(16, offset, true);
+
+  const all = [...parts, ...dir, end];
+  const out = new Uint8Array(all.reduce((a, p) => a + p.length, 0));
+  let at = 0;
+  for (const p of all){ out.set(p, at); at += p.length; }
+  return out;
+}
+
+/** يشفّر بنفس صيغة الأندرويد تماماً، فيفتحه الأندرويد بكلمة المرور نفسها. */
+export async function encryptRasd(u8, password){
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(16));
+  const {enc, mac} = await deriveKeys(password, salt);
+  const encKey = await crypto.subtle.importKey('raw', enc, 'AES-CBC', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name:'AES-CBC', iv}, encKey, u8));
+
+  const body = new Uint8Array(HEAD + ct.length);
+  body.set(new TextEncoder().encode(MAGIC), 0);
+  body.set(salt, 8); body.set(iv, 24); body.set(ct, HEAD);
+
+  const macKey = await crypto.subtle.importKey('raw', mac, {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const tag = new Uint8Array(await crypto.subtle.sign('HMAC', macKey, body));
+
+  const out = new Uint8Array(body.length + tag.length);
+  out.set(body, 0); out.set(tag, body.length);
+  return out;
+}
+
+/**
+ * يكتب نسخة بصيغة الأندرويد نفسها (.rasd) حتى يقرأها أي هاتف، مع الصور.
+ * @param data {exportId, checkpoint, visits, watch, quota, photoOf}
+ *        photoOf(visit) يُرجع Blob للصورة أو null.
+ * @param password كلمة مرور اختيارية، أو فارغة لملف بلا تشفير.
+ * @param onProgress (done, total)
+ */
+export async function writeRasd(data, password, onProgress = () => {}){
+  const enc = new TextEncoder();
+  const json = o => enc.encode(JSON.stringify(o));
+  const exportedAt = Date.now();
+  const entries = [];
+  const out = [];
+
+  for (let i = 0; i < data.visits.length; i++){
+    const v = data.visits[i];
+    let entry = '';
+    const blob = await data.photoOf(v);
+    if (blob){
+      entry = `photos/${i}.jpg`;
+      entries.push([entry, new Uint8Array(await blob.arrayBuffer())]);
+    }
+    out.push({
+      plate: v.plate || '', plateKey: v.plateKey || '',
+      plateKind: v.kind || 'new', plateNumber: v.number || '', plateLetter: v.letter || '',
+      govCode: v.code || '', govName: v.gov || '',
+      driver: v.driver || '', color: v.color || '',
+      carType: v.carType || '', carModel: v.carModel || '',
+      material: v.material || '', quantity: v.quantity || '',
+      officer: v.officer || '', notes: v.notes || '',
+      checkpoint: v.checkpoint || data.checkpoint || '',
+      createdAt: v.createdAt || 0, photo: entry,
+    });
+    onProgress(i + 1, data.visits.length);
+  }
+
+  entries.unshift(['manifest.json', json({
+    format: 'rasd', version: 1, exportId: data.exportId,
+    checkpoint: data.checkpoint || '', exportedAt, count: out.length,
+  })]);
+  entries.push(['visits.json', json(out)]);
+  entries.push(['watch.json', json((data.watch || []).map(w => ({
+    plateNumber: w.number || '', plateExtra: w.extra || '',
+    driver: w.driver || '', color: w.color || '', carType: w.carType || '',
+    reason: w.reason || '', priority: Number(w.priority) || 3,
+    addedBy: w.addedBy || '', createdAt: w.createdAt || 0,
+  })))]);
+  // الحصص والتعهدات: يقرؤها الآيفون، ويتجاهلها الأندرويد بلا ضرر
+  entries.push(['quota.json', json(data.quota || [])]);
+
+  let bytes = zipStored(entries);
+  if (password) bytes = await encryptRasd(bytes, password);
+  return {bytes, exportedAt};
 }
