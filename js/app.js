@@ -28,6 +28,8 @@ let stack = [];
 function go(fn, ...args){ stack.push([fn, args]); render(); }
 function back(){ if (stack.length > 1){ stack.pop(); render(); } }
 function reset(fn, ...args){ stack = [[fn, args]]; render(); }
+/** يستبدل الشاشة الحالية، فالرجوع يعود لما قبلها لا إليها. */
+function replaceScreen(fn, ...args){ stack[stack.length - 1] = [fn, args]; render(); }
 async function render(){
   const [fn, args] = stack[stack.length - 1];
   app.innerHTML = '';
@@ -153,17 +155,21 @@ async function lockScreen(){
 
     // حماية من التخمين: بعد 5 محاولات خاطئة يُقفل الإدخال 30 ثانية،
     // وتتضاعف المدة إن تكرر، حتى لا تُجرَّب كل الاحتمالات بالآلة.
+    // الرمز الرئيسي وحده يتجاوز هذا الإيقاف
     const until = Number(await DB.meta('lockUntil', 0));
-    if (Date.now() < until){
-      err.textContent = `محاولات كثيرة خاطئة. انتظر ${Math.ceil((until - Date.now())/1000)} ثانية`;
-      box.value = ''; return;
-    }
+    const held = Date.now() < until;
 
     busy = true; btn.disabled = true;
     err.textContent = 'جارٍ التحقق…';
     // مهلة قصيرة ليُرسم النص قبل الاشتقاق البطيء
     await new Promise(r => setTimeout(r, 30));
     const ok = await vaultUnlock(...META, pin);
+    if (held && ok !== 'master'){
+      Vault.close();
+      busy = false; btn.disabled = false; box.value = '';
+      err.textContent = `محاولات كثيرة خاطئة. انتظر ${Math.ceil((until - Date.now())/1000)} ثانية`;
+      return;
+    }
     if (ok){
       await DB.setMeta('fails', 0);
       await DB.setMeta('lockUntil', 0);
@@ -810,113 +816,319 @@ async function watchEditScreen(id, pre = {}){
 }
 
 /* ===================== الحصص النفطية والتعهدات ===================== */
-function quotaStatus(q, now = Date.now()){
-  if (!q.endAt) return {bad:false, txt:'سارية بلا تاريخ انتهاء'};
-  const left = Math.floor((q.endAt - now) / 86400000);
-  if (left < 0) return {bad:true, txt:`منتهية منذ ${T.days(-left)}`};
-  if (left === 0) return {bad:false, txt:'تنتهي اليوم'};
-  if (left <= 7) return {bad:false, txt:`تنتهي خلال ${T.days(left)}`};
-  return {bad:false, txt:`سارية حتى ${T.dateOnly(q.endAt).split(' ')[1]}`};
-}
+const QKIND = {1:'حصة نفطية', 2:'تعهّد مصوّر', 3:'تعهّد مكتوب'};
+
+/** نصّ التعهّد كما طلبه الآمر حرفياً. لا يُعدّل. */
+const PLEDGE_TEXT = 'إني المرفقة صورتي اعلاه اتعهد بعدم المتاجرة بالمشتقات النفطية ' +
+  'وبيعها بالأسواق السوداء وخلاف ذلك اتحمل كافة التبعات القانونية';
+
+const qPlate = q => q.number
+  ? T.platePretty(q.kind2 || 'new', q.number, q.letter || '', q.code || '', q.gov || '')
+  : '';
 
 async function quotaScreen(){
   screen('الحصص النفطية والتعهدات', `
-    <div class="note teal">سجل الحصص النفطية المقررة والتعهدات الخطية. اكتب رقم العجلة أو اسم صاحب الحصة لتجدها بسرعة أثناء الفحص.</div>
-    ${field('بحث: اسم، رقم عجلة، رقم كتاب، مادة...','q')}
+    <div class="note teal">سجل الحصص النفطية والتعهدات. اكتب رقم العجلة أو اسم صاحب الحصة لتجده بسرعة أثناء الفحص.</div>
+    ${field('بحث: اسم، رقم عجلة، محطة، جهة...','q')}
     ${chipRow('kd',[['0','الكل'],['1','الحصص النفطية'],['2','التعهدات']],'0')}
     <div class="count" id="cnt"></div>
     <div id="list"></div>
-    <button class="btn quota" id="add" style="margin-top:12px">+ إضافة حصة أو تعهّد</button>`, 'var(--quota)');
+    <button class="btn quota" id="add" style="margin-top:12px">+ حصة نفطية جديدة</button>
+    <div class="hint" style="text-align:center;margin-top:10px">التعهّد</div>
+    <div class="row" style="margin-top:4px">
+      <button class="btn pledge" id="addShot">رفع تعهّد مصوّر</button>
+      <button class="btn pledge" id="addWrite">كتابة تعهّد</button>
+    </div>`, 'var(--quota)');
   let kd = '0';
   const draw = async () => {
     let list = await DB.quotas();
-    if (kd !== '0') list = list.filter(q => String(q.kind || 1) === kd);
+    if (kd === '1') list = list.filter(q => Number(q.kind || 1) === 1);
+    else if (kd === '2') list = list.filter(q => Number(q.kind || 1) > 1);
     const s = val('q');
-    if (s) list = list.filter(q => [q.holder, q.number, q.extra, q.material, q.docNumber, q.issuer, q.notes, q.addedBy]
-      .some(x => (x || '').includes(s)));
-    const expired = list.filter(q => quotaStatus(q).bad).length;
-    $('#cnt').textContent = list.length ? `عدد السجلات: ${list.length}` + (expired ? ` • منتهية: ${expired}` : '') : '';
+    if (s) list = list.filter(q => [q.holder, q.number, q.extra, q.gov, q.station, q.destination,
+      q.material, q.docNumber, q.notes, q.addedBy]
+      .some(x => (x || '').toString().includes(s)));
+    const pledges = list.filter(q => Number(q.kind || 1) > 1).length;
+    $('#cnt').textContent = list.length
+      ? `عدد السجلات: ${list.length}` + (pledges ? ` • تعهدات: ${pledges}` : '') : '';
     $('#list').innerHTML = list.length ? list.map(q => {
-      const pledge = q.kind === 2, col = pledge ? 'var(--pledge)' : 'var(--quota)';
-      const st = quotaStatus(q);
-      const body = [q.material, q.amount && 'الكمية: ' + q.amount, q.docNumber && 'كتاب رقم: ' + q.docNumber,
-        q.issuer, q.notes].filter(Boolean).join('\n');
+      const kind = Number(q.kind || 1);
+      const col = kind > 1 ? 'var(--pledge)' : 'var(--quota)';
+      const body = [q.station && 'المحطة أو المكان: ' + q.station,
+        q.destination && 'إلى: ' + q.destination, q.notes,
+        [q.material, q.amount && 'الكمية: ' + q.amount,
+         q.docNumber && 'كتاب رقم: ' + q.docNumber].filter(Boolean).join('  •  ')]
+        .filter(Boolean).join('\n');
+      const shots = [q.idPhoto && (kind === 3 ? 'صورة المتعهّد' : 'الهوية'),
+        q.proofPhoto && (kind > 1 ? 'ورقة التعهّد' : 'إثبات الحصة')].filter(Boolean);
+      const line = [q.receivedAt && '📅 ' + T.dateOnly(q.receivedAt).split(' ').pop(),
+        shots.length && '📎 ' + shots.join(' + ')].filter(Boolean).join('   ');
+      const plate = qPlate(q);
       return `<div class="item"><div class="stripe" style="background:${col}"></div><div class="body">
         <div class="hd"><span class="nm">${esc(q.holder)}</span>
-          <span class="badge" style="background:${col}">${pledge ? 'تعهّد' : 'حصة نفطية'}</span></div>
-        ${q.number ? `<div style="margin-top:6px"><span class="plate">${esc([q.number,q.extra].filter(Boolean).join(' '))}</span></div>` : ''}
+          <span class="badge" style="background:${col}">${QKIND[kind] || QKIND[1]}</span></div>
+        ${plate ? `<div style="margin-top:6px"><span class="plate">${esc(plate)}</span></div>` : ''}
         ${body ? `<div class="txt">${esc(body)}</div>` : ''}
-        <div style="margin-top:6px;font-weight:800;color:${st.bad ? 'var(--danger)' : 'var(--ok)'}">
-          ${st.bad ? '⚠ ' : '✔ '}${esc(st.txt)}</div>
+        <div style="margin-top:6px;font-weight:800;color:${shots.length ? 'var(--ok)' : 'var(--muted)'}">
+          ${esc(line || 'بلا صور ولا تاريخ')}</div>
         <div class="meta">${esc(T.dateOnly(q.createdAt))}${q.addedBy ? ' • سجّلها: ' + esc(q.addedBy) : ''}</div>
       </div></div>`;
-    }).join('') : '<div class="empty">لا توجد حصص أو تعهدات مسجّلة بعد.\nاضغط «إضافة» لتسجيل حصة نفطية أو تعهّد.</div>';
+    }).join('') : '<div class="empty">لا توجد حصص أو تعهدات مسجّلة بعد.\nاضغط أحد الأزرار في الأسفل لتبدأ.</div>';
     $$('#list .item').forEach((el,i) => el.onclick = () => go(quotaEditScreen, list[i].id));
   };
   onChips('kd', k => { kd = k; draw(); });
   $('#q').oninput = draw;
-  $('#add').onclick = () => go(quotaEditScreen, null);
+  $('#add').onclick = () => go(quotaEditScreen, {kind:1});
+  $('#addShot').onclick = () => go(quotaEditScreen, {kind:2});
+  $('#addWrite').onclick = () => go(quotaEditScreen, {kind:3});
   await draw();
 }
 
-async function quotaEditScreen(id){
+/**
+ * إضافة أو تعديل. [arg] إما معرّف سجل قائم، أو {kind} للنوع الجديد:
+ * حصة نفطية، أو تعهّد مصوّر يُرفع، أو تعهّد يُكتب هنا ويُطبع بورقة A4.
+ */
+async function quotaEditScreen(arg){
+  const id = (arg && typeof arg === 'object') ? null : arg;
   const q = id ? await DB.get('quota', id) : null;
   const d = q || {};
+  const kind = Number(q ? (q.kind || 1) : (arg && arg.kind) || 1);
+  const quota = kind === 1, written = kind === 3;
   const officer = await DB.meta('lastOfficer','');
   const dv = ms => ms ? new Date(ms - new Date(ms).getTimezoneOffset()*60000).toISOString().slice(0,10) : '';
-  screen(q ? 'تعديل السجل' : 'إضافة حصة أو تعهّد', `
-    <div class="sec">نوع السجل</div>
-    ${chipRow('kd',[['1','حصة نفطية'],['2','تعهّد']], String(d.kind || 1))}
-    <div class="sec">صاحب الحصة أو المتعهّد</div>
-    ${field('الاسم الثلاثي أو اسم الجهة *','holder',{value: d.holder || ''})}
-    ${field('الجهة المانحة / الجهة المستلمة للتعهّد','issuer',{value: d.issuer || ''})}
-    <div class="sec">العجلة (اختياري)</div>
-    <div class="row g2">
-      <div class="w12">${field('رقم العجلة','number',{mode:'numeric', value: d.number || ''})}</div>
-      <div>${field('المحافظة/الحرف','extra',{value: d.extra || ''})}</div>
+  const col = quota ? 'var(--quota)' : 'var(--pledge)';
+
+  const what = quota
+    ? 'سجّل الحصة النفطية: صاحبها، هويته، إثبات حصته، تاريخ الاستلام، المحطة، وإلى أين تذهب، ورقم العجلة.'
+    : written
+      ? 'اكتب معلومات المتعهّد وصوّره، ثم اطبع التعهّد بورقة A4 ليوقّع عليها.'
+      : 'ارفع صورة ورقة التعهّد الموقّعة، مع صورة هوية المتعهّد ورقم عجلته.';
+  const slot = (key, title, hint) => `
+    <div class="card" style="margin-top:8px;border:2px solid ${col}">
+      <b>${title}</b>
+      <div class="photo" id="ph_${key}" style="margin-top:8px">
+        <div class="ph">${hint}</div></div>
+      <input type="file" id="cam_${key}" accept="image/*" capture="environment" hidden />
+      <input type="file" id="gal_${key}" accept="image/*" hidden />
+      <div class="row" style="margin-top:8px">
+        <button class="btn sm" id="bc_${key}">📷 تصوير</button>
+        <button class="btn sm grey" id="bg_${key}">🖼️ ألبوم</button>
+        <button class="btn sm red" id="bd_${key}" style="display:none">حذف</button>
+      </div>
+    </div>`;
+
+  screen(q ? 'تعديل ' + (QKIND[kind] || '') : (quota ? 'حصة نفطية جديدة' : written ? 'كتابة تعهّد' : 'رفع تعهّد مصوّر'), `
+    <div class="note teal">${what}</div>
+    <div class="sec">${quota ? 'اسم صاحب الحصة' : 'اسم المتعهّد'}</div>
+    ${field('الاسم الثلاثي *','holder',{value: d.holder || ''})}
+
+    <div class="sec">الصور</div>
+    ${slot('id', written ? 'صورة المتعهّد *' : 'نسخة من الهوية',
+       written ? 'هذه الصورة تُطبع في أعلى ورقة التعهّد فوق النصّ'
+               : 'اضغط لتصوير الهوية أو اختيارها من الألبوم')}
+    ${written ? '' : slot('proof', quota ? 'إثبات الحصة' : 'صورة ورقة التعهّد *',
+       quota ? 'صوّر ورقة إثبات الحصة أو اخترها من الألبوم'
+             : 'صوّر ورقة التعهّد الموقّعة بخطّ المتعهّد')}
+
+    <div class="sec">${quota ? 'تاريخ الاستلام' : 'تاريخ التعهّد'}</div>
+    ${field('التاريخ','got',{type:'date', value: dv(d.receivedAt)})}
+    ${quota ? `<div class="sec">المحطة والجهة</div>
+      ${field('اسم المحطة أو المكان','station',{value: d.station || ''})}
+      ${field('إلى أين تذهب','dest',{value: d.destination || ''})}`
+     : field('المكان', 'station', {value: d.station || ''})}
+
+    <div class="sec">رقم العجلة</div>
+    ${chipRow('kind', [['new','لوحة جديدة'],['old','لوحة قديمة']], d.kind2 === 'old' ? 'old' : 'new')}
+    <div id="plateNew">
+      <div class="row g2">
+        <div class="w12">${field('رقم العجلة','number',{mode:'numeric', ph:'12345',
+          value: d.kind2 === 'old' ? '' : (d.number || '')})}</div>
+        <div>${field('رمز المحافظة','code',{mode:'numeric', ph:'11', value: d.code || ''})}</div>
+        <div>${field('الحرف','letter',{ph:'A', value: d.kind2 === 'old' ? '' : (d.letter || '')})}</div>
+      </div>
+      <div class="hint" id="govHint"></div>
     </div>
-    <div class="sec">المادة والكمية</div>
-    <div class="row">
-      <div>${picker('نوع المادة','material',MATERIALS, d.material || '')}</div>
-      <div>${field('الكمية المقررة (لتر)','amount',{value: d.amount || ''})}</div>
+    <div id="plateOld" style="display:none">
+      <div class="row g2">
+        <div class="w12">${field('رقم العجلة','numberO',{mode:'numeric', ph:'12345',
+          value: d.kind2 === 'old' ? (d.number || '') : ''})}</div>
+        <div>${field('الحرف','letterO',{ph:'أ', value: d.kind2 === 'old' ? (d.letter || '') : ''})}</div>
+      </div>
+      ${picker('المحافظة','govO',GOVS, d.kind2 === 'old' ? (d.gov || '') : '')}
     </div>
-    ${field('رقم الكتاب أو التعهّد','doc',{value: d.docNumber || ''})}
-    <div class="sec">مدة السريان</div>
-    <div class="row">
-      <div>${field('من','start',{type:'date', value: dv(d.startAt)})}</div>
-      <div>${field('إلى','end',{type:'date', value: dv(d.endAt)})}</div>
+    <div class="card" style="text-align:center;padding:10px">
+      <div style="font-size:.8em;color:var(--muted)">اللوحة كما ستُحفظ</div>
+      <div class="plate" id="prev" style="margin-top:6px">—</div>
     </div>
-    <div class="hint">اتركهما فارغين إن كانت سارية بلا تاريخ انتهاء</div>
-    <div class="sec">ملاحظات</div>
-    ${field('تفاصيل إضافية','notes',{area:true, value: d.notes || '',
-      hint:'مثال: الحصة شهرية ولا تُصرف مرتين في نفس الشهر'})}
-    ${field('المنتسب الذي سجّل','by',{value: d.addedBy || officer})}
+
+    ${written ? `<div class="card" style="margin-top:14px;background:#FFFDE7;border:2px solid var(--pledge)">
+      <div style="text-align:center;font-size:1.4em;font-weight:900">تعهّد</div>
+      <div style="margin-top:10px;line-height:1.9">${esc(PLEDGE_TEXT)}</div>
+      <div class="hint" style="margin-top:10px">هذا هو النص الذي يُطبع بورقة A4 مع صورة المتعهّد والمعلومات أعلاه.</div>
+    </div>` : ''}
+
+    <div class="sec">ملاحظات واسم المنتسب</div>
+    ${field('تفاصيل إضافية','notes',{area:true, value: d.notes || ''})}
+    ${field('اسم المنتسب','by',{value: d.addedBy || officer})}
+    ${d.material || d.amount || d.docNumber
+      ? `<div class="hint">من تسجيل سابق: ${esc([d.material, d.amount && 'الكمية: ' + d.amount,
+          d.docNumber && 'كتاب رقم: ' + d.docNumber].filter(Boolean).join('  •  '))}</div>` : ''}
     <div class="err" id="err"></div>
+    ${written ? '<button class="btn pledge" id="print" style="margin-top:10px">حفظ وطباعة التعهّد A4</button>' : ''}
     <div class="row" style="margin-top:10px">
       ${q ? '<button class="btn red" id="del">حذف</button>' : ''}
-      <button class="btn quota" id="save" style="flex:2">حفظ</button>
-    </div>`, 'var(--quota)');
-  await wirePicker('material','materials',MATERIALS);
-  onChips('kd', () => {});
-  $('#save').onclick = async () => {
+      <button class="btn quota" id="save" style="flex:2">${written ? 'حفظ بلا طباعة' : 'حفظ'}</button>
+    </div>`, col);
+
+  await wirePicker('govO','governorates',GOVS);
+
+  /* ---- اللوحة بنظام فحص العجلات نفسه ---- */
+  let pk = d.kind2 === 'old' ? 'old' : 'new';
+  const preview = () => {
+    $('#prev').textContent = (pk === 'new'
+      ? T.platePretty('new', val('number'), val('letter'), val('code'), '')
+      : T.platePretty('old', val('numberO'), val('letterO'), '', val('govO'))) || '—';
+    const g = T.govForCode(val('code'));
+    $('#govHint').textContent = pk === 'new' && g ? `رمز ${val('code')} = ${g}` : '';
+  };
+  onChips('kind', k => {
+    pk = k;
+    $('#plateNew').style.display = k === 'new' ? '' : 'none';
+    $('#plateOld').style.display = k === 'old' ? '' : 'none';
+    preview();
+  });
+  if (pk === 'old'){ $('#plateNew').style.display = 'none'; $('#plateOld').style.display = ''; }
+  ['number','letter','code','numberO','letterO','govO'].forEach(k => {
+    const el = $('#' + k); if (el) el.oninput = el.onchange = preview;
+  });
+  preview();
+
+  /* ---- الصورتان ---- */
+  const shots = {id: null, proof: null};       // Blob جديد، أو undefined = بلا تغيير
+  const kept = {id: d.idPhoto || 0, proof: d.proofPhoto || 0};
+  const wireSlot = async key => {
+    const box = $('#ph_' + key);
+    if (!box) return;
+    const show = blob => {
+      shots[key] = blob;
+      const url = URL.createObjectURL(blob);
+      box.innerHTML = `<img src="${url}" alt="صورة" />`;
+      $('#bd_' + key).style.display = '';
+    };
+    if (kept[key]){
+      const b = await DB.photo(kept[key]);
+      if (b){
+        box.innerHTML = `<img src="${URL.createObjectURL(b)}" alt="صورة" />`;
+        $('#bd_' + key).style.display = '';
+      }
+    }
+    const take = async f => { if (f) show(await shrinkImage(f, 1600, 0.88)); };
+    $('#cam_' + key).onchange = e => take(e.target.files[0]);
+    $('#gal_' + key).onchange = e => take(e.target.files[0]);
+    $('#bc_' + key).onclick = () => $('#cam_' + key).click();
+    $('#bg_' + key).onclick = () => $('#gal_' + key).click();
+    box.onclick = () => { if (shots[key]) zoomPhoto(shots[key]); else $('#cam_' + key).click(); };
+    $('#bd_' + key).onclick = () => {
+      shots[key] = null; kept[key] = 0;
+      box.innerHTML = '<div class="ph">بلا صورة — اضغط للتصوير</div>';
+      $('#bd_' + key).style.display = 'none';
+    };
+  };
+  await wireSlot('id'); await wireSlot('proof');
+
+  const store = async () => {
     const holder = val('holder');
-    if (holder.length < 2){ $('#err').textContent = 'اكتب اسم صاحب الحصة أو المتعهّد'; return; }
-    const s = val('start') ? new Date(val('start')).getTime() : 0;
-    const e = val('end') ? new Date(val('end')).getTime() : 0;
-    if (s && e && e < s){ $('#err').textContent = 'تاريخ الانتهاء قبل تاريخ البداية'; return; }
-    await DB.addQuota({
-      id: q ? q.id : undefined, kind: +chipVal('kd'), holder, issuer: val('issuer'),
-      number: val('number'), extra: val('extra'), material: val('material'),
-      amount: val('amount'), docNumber: val('doc'), startAt: s, endAt: e,
-      notes: val('notes'), addedBy: val('by'), createdAt: q ? q.createdAt : Date.now(),
-    });
+    if (holder.length < 2){ $('#err').textContent = quota ? 'اكتب اسم صاحب الحصة' : 'اكتب اسم المتعهّد'; return null; }
+    if (kind === 2 && !shots.proof && !kept.proof){
+      $('#err').textContent = 'ارفع صورة ورقة التعهّد'; return null; }
+    if (written && !shots.id && !kept.id){
+      $('#err').textContent = 'صوّر المتعهّد: صورته تُطبع في أعلى الورقة'; return null; }
+    const idPhoto = shots.id ? await DB.putPhoto(shots.id) : kept.id;
+    const proofPhoto = shots.proof ? await DB.putPhoto(shots.proof) : kept.proof;
+    const rec = {
+      id: q ? q.id : undefined, kind, holder,
+      kind2: pk,
+      number: pk === 'new' ? val('number') : val('numberO'),
+      letter: pk === 'new' ? val('letter') : val('letterO'),
+      code: pk === 'new' ? val('code') : '',
+      gov: pk === 'new' ? (T.govForCode(val('code')) || '') : val('govO'),
+      extra: '',
+      idPhoto, proofPhoto,
+      receivedAt: val('got') ? new Date(val('got')).getTime() : 0,
+      station: val('station'), destination: quota ? val('dest') : '',
+      notes: val('notes'), addedBy: val('by'),
+      createdAt: q ? q.createdAt : Date.now(),
+      // ما سُجّل قبل تعديل القائمة يبقى كما هو
+      material: d.material || '', amount: d.amount || '', docNumber: d.docNumber || '',
+    };
+    const saved = await DB.addQuota(rec);
+    if (val('by')) await DB.setMeta('lastOfficer', val('by'));
+    return q ? q.id : saved;
+  };
+
+  $('#save').onclick = async () => {
+    const saved = await store();
+    if (saved === null) return;
     toast('تم الحفظ'); back();
   };
+  $('#print')?.addEventListener('click', async () => {
+    const saved = await store();
+    if (saved === null) return;
+    toast('تم الحفظ');
+    replaceScreen(pledgePrintScreen, saved);
+  });
   $('#del')?.addEventListener('click', async () => {
-    if (await confirmBox('حذف السجل', `${q.kind === 2 ? 'تعهّد' : 'حصة نفطية'} — ${q.holder}`)){
+    if (await confirmBox('حذف السجل', `${QKIND[kind]} — ${q.holder}`)){
       await DB.del('quota', q.id); toast('تم الحذف'); back();
     }
   });
+}
+
+/**
+ * ورقة التعهّد A4: في أعلاها «تعهّد»، ثم صورة المتعهّد، ثم نصّ التعهّد
+ * كما هو، ثم المعلومات المسجّلة، وفي أسفلها مكان التوقيعين.
+ */
+async function pledgePrintScreen(id){
+  const q = await DB.get('quota', id);
+  const cp = await DB.meta('checkpoint','');
+  screen('ورقة التعهّد', `
+    <div class="note grey noprint">
+      <b>كيف تحفظها PDF على الآيفون:</b><br>
+      اضغط «طباعة / حفظ PDF» ← تظهر معاينة الطباعة ← اضغط زر المشاركة ⬆ في أعلاها
+      ← اختر <b>«حفظ في الملفات»</b>. وفي الأندرويد: اختر «حفظ بصيغة PDF» من قائمة الطابعة.
+    </div>
+    <button class="btn sm noprint" id="prt" style="margin-bottom:12px">🖨️ طباعة / حفظ PDF</button>
+    <div id="pg" class="report"></div>`, 'var(--pledge)');
+
+  let img = '';
+  if (q && q.idPhoto){
+    const b = await DB.photo(q.idPhoto);
+    if (b) img = `<img class="pimg" src="${URL.createObjectURL(b)}" alt="صورة المتعهّد" />`;
+  }
+  const plate = qPlate(q || {});
+  const rows = [
+    ['اسم المتعهّد', q.holder || '—'],
+    plate && ['رقم العجلة', plate],
+    plate && ['نوع اللوحة', q.kind2 === 'old' ? 'قديمة' : 'جديدة'],
+    q.station && ['المحطة أو المكان', q.station],
+    q.destination && ['إلى أين يذهب', q.destination],
+    q.receivedAt && ['تاريخ الاستلام', T.dateOnly(q.receivedAt)],
+    q.notes && ['ملاحظات', q.notes],
+    ['اسم المنتسب', q.addedBy || '—'],
+  ].filter(Boolean);
+
+  $('#pg').innerHTML = `
+    <div class="pA4">
+      <div class="phead"><span>سيطرة ${esc(cp)}</span><span>${esc(T.dateTime(Date.now()))}</span></div>
+      <div class="ptitle">تعهّد</div>
+      <div class="pphoto">${img || '<div class="pnoimg">لا توجد صورة</div>'}
+        <div class="pcap">صورة المتعهّد</div></div>
+      <div class="ptext">${esc(PLEDGE_TEXT)}</div>
+      <div class="prows">${rows.map(([k,v]) =>
+        `<div><b>${esc(k)}:</b> <bdi>${esc(v)}</bdi></div>`).join('')}</div>
+      <div class="psign"><div>توقيع المتعهّد وبصمته</div><div>توقيع المنتسب</div></div>
+    </div>`;
+  $('#prt').onclick = () => window.print();
 }
 
 /* ===================== الإعدادات ===================== */
@@ -950,8 +1162,9 @@ async function settingsScreen(){
       <div class="hint">${plain
         ? `بقي <b>${plain}</b> سجلاً أو صورة من نسخة سابقة بلا تشفير. اضغط لتشفيرها الآن.`
         : 'كل السجلات والصور محفوظة مشفّرة بمفتاح يفتحه رمزك، فلا تُقرأ من مخزن المتصفح بغيره.'}</div>
-      <div class="hint" style="margin-top:6px"><b>⚠️ احفظ رمزك:</b> لا توجد وسيلة أخرى لفتح بياناتك.
-        من ينسى رمزه يفقد سجلاته، وهذا ثمن أن تكون مشفّرة فعلاً.</div>
+      <div class="hint" style="margin-top:6px"><b>احفظ رمزك.</b> إن نُسي، يبقى
+        <b>الرمز الرئيسي</b> وحده قادراً على فتح الجهاز وإعادة تعيين الرمز،
+        وهو عند آمر السيطرة لا في التطبيق.</div>
       ${plain ? '<button class="btn sm" id="encOld">تشفير ما تبقّى</button>' : ''}
       <div class="hint" style="margin-top:8px">عند إرسال نسخة يسألك التطبيق إن أردت تشفيرها
         برمز من أربعة أرقام تختاره أنت وتخبر به المستلم.</div>
@@ -990,7 +1203,7 @@ async function settingsScreen(){
 ٣) مراعاة الأرقام تبقى وسيلة مساعدة، والمسؤولية في التحقق النهائي تقع على المنتسب.
 ٤) الحفاظ على سرية رمز الدخول مسؤولية المستخدم.</div>
       <hr class="sep">
-      <div class="hint">راصد — نسخة الويب 2.24<br>عدد سجلات العجلات: ${n}</div>
+      <div class="hint">راصد — نسخة الويب 2.25<br>عدد سجلات العجلات: ${n}</div>
     </div>
     <div style="text-align:center;color:var(--primary);font-weight:800;margin:16px 0">
       تم صنع التطبيق وتطويره بواسطة أحمد أبو حياة</div>`);

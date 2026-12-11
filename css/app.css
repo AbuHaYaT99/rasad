@@ -109,6 +109,7 @@ label.field .hint{margin:4px 0 0}
 .btn.light{background:#CDE7D6;color:#0B3B26}
 .btn.watch{background:var(--watch)}
 .btn.quota{background:var(--quota)}
+.btn.pledge{background:var(--pledge)}
 .bar{display:flex;gap:10px;padding:10px 12px calc(10px + var(--safe-bottom));background:#fff;
   box-shadow:0 -3px 12px rgba(0,0,0,.12);position:sticky;bottom:0;z-index:20}
 .bar .btn{padding:16px}
@@ -226,6 +227,21 @@ hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
 .rfoot{text-align:center;color:var(--muted);font-size:.84em;margin-top:14px;
   border-top:1px solid #DDE3DF;padding-top:10px}
 
+/* ===== ورقة التعهّد A4 ===== */
+.pA4{background:#fff;color:#111;padding:6mm 4mm;max-width:190mm;margin:0 auto}
+.phead{display:flex;justify-content:space-between;color:#555;font-size:.78em}
+.ptitle{text-align:center;font-size:2.1em;font-weight:900;margin-top:10px}
+.ptitle::after{content:"";display:block;width:140px;height:1px;background:#999;margin:8px auto 0}
+.pphoto{text-align:center;margin-top:16px}
+.pimg{width:46mm;height:58mm;object-fit:cover;border:1px solid #555}
+.pnoimg{width:46mm;height:58mm;border:1px solid #555;margin:0 auto;display:flex;
+  align-items:center;justify-content:center;color:#888;font-size:.8em}
+.pcap{color:#666;font-size:.78em;margin-top:6px}
+.ptext{margin-top:18px;font-size:1.08em;font-weight:800;line-height:2.1;text-align:justify}
+.prows{margin-top:22px;border-top:1px solid #999;padding-top:12px;line-height:2.2;font-size:1em}
+.psign{display:flex;justify-content:space-between;margin-top:34mm;color:#555;font-size:.82em}
+.psign>div{width:60mm;text-align:center;border-top:1px solid #999;padding-top:6px}
+
 @media print{
   @page{margin:12mm}
   html,body{background:#fff}
@@ -233,4 +249,5 @@ hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
   .scroll{overflow:visible;padding:0;height:auto}
   .report{border-radius:0;padding:0;box-shadow:none}
   .rrow{page-break-inside:avoid}
+  .pA4{padding:0;page-break-after:avoid}
 }

@@ -6,8 +6,9 @@
  * المفتاح عارياً أبداً بل مُغلّفاً برمز المنتسب. وتغيير الرمز يُعيد
  * تغليف المفتاح فقط فلا تُمَسّ السجلات ولا الصور.
  *
- * تنبيه: لا يوجد في نسخة المتصفح طريق آخر لفتح البيانات. من ينسى
- * رمزه يفقد سجلاته، وهذا ثمن أن تكون مشفّرة فعلاً.
+ * وللجهاز مفتاحان لا ثالث لهما: رمز المنتسب، والمفتاح الرئيسي الذي
+ * عند الآمر وحده. فمن نُسي رمزه لا تضيع سجلاته، ومن لا يملك واحداً
+ * منهما لا يقرأ منها حرفاً.
  *
  * الاشتقاق والتغليف يطابقان الأندرويد بايتاً ببايت:
  * PBKDF2-HMAC-SHA256 بمئتي وعشرة آلاف دورة، ثم AES-256-GCM.
@@ -33,12 +34,22 @@ export function randomBytes(n){ return crypto.getRandomValues(new Uint8Array(n))
 export const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join('');
 export const unhex = s => new Uint8Array((s.match(/../g) || []).map(h => parseInt(h,16)));
 
-/** مفتاح تغليف مشتق من نص سرّي. */
-export async function kek(secret, salt){
+/** PBKDF2-HMAC-SHA256: نفس ما تحسبه نسخة الأندرويد بايتاً ببايت. */
+export async function pbkdf2(secret, salt, bytes = KEY_LEN, iter = ITER){
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits(
-    {name:'PBKDF2', salt, iterations: ITER, hash:'SHA-256'}, base, KEY_LEN * 8);
-  return new Uint8Array(bits);
+  return new Uint8Array(await crypto.subtle.deriveBits(
+    {name:'PBKDF2', salt, iterations: iter, hash:'SHA-256'}, base, bytes * 8));
+}
+
+/** مفتاح تغليف مشتق من نص سرّي. */
+export async function kek(secret, salt){ return pbkdf2(secret, salt, KEY_LEN); }
+
+function concat(...parts){
+  const n = parts.reduce((a, p) => a + p.length, 0);
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts){ out.set(p, at); at += p.length; }
+  return out;
 }
 
 async function aesKey(raw, use){
@@ -65,13 +76,78 @@ export async function unseal(key, blob){
   } catch { return null; }
 }
 
+/* ──────────────── المفتاح الرئيسي: تشفير بمفتاح عام ──────────────── */
+/*
+ * نصف المفتاح العام فقط، مشتق من الرمز الرئيسي على منحنى P-256،
+ * ومطابق تماماً لما في نسخة الأندرويد. من يقرأ هذا الملف لا يجد
+ * الرمز ولا يستطيع أن يستنتجه، ولا أن يفتح به أي بيانات: وظيفته
+ * تغليف مفتاح البيانات فقط. والرمز الصحيح وحده يشتقّ النصف الخاص
+ * فيفتح ما غُلّف به، فتُسترجع بيانات أي جهاز نُسي رمزه.
+ */
+const MASTER_X = '965a88a95273e1f11ced404648b476760697915d1711604eed683af9a5cb2a40';
+const MASTER_Y = '02aa6b211e825aacb752d9ce841839cc6cbea886085103e9d15a0202fe09a07e';
+const MASTER_SALT = 'rasd-master-ec-v1';
+const CURVE_N = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+
+const b64u = b => btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const unb64u = s => {
+  const t = s.replace(/-/g,'+').replace(/_/g,'/');
+  const bin = atob(t + '='.repeat((4 - t.length % 4) % 4));
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+};
+
+/** يشتقّ النصف الخاص من الرمز الرئيسي: اشتقاق ثابت يُطابق الأندرويد. */
+async function masterScalar(pin){
+  // 48 بايت ثم باقي القسمة: يمنع انحياز التوزيع
+  const raw = await pbkdf2(pin, new TextEncoder().encode(MASTER_SALT), 48);
+  const v = BigInt('0x' + hex(raw)) % (CURVE_N - 1n) + 1n;
+  return unhex(v.toString(16).padStart(64, '0'));
+}
+
+async function masterPublicKey(){
+  return crypto.subtle.importKey('jwk',
+    {kty:'EC', crv:'P-256', x: b64u(unhex(MASTER_X)), y: b64u(unhex(MASTER_Y))},
+    {name:'ECDH', namedCurve:'P-256'}, false, []);
+}
+
+/** يُغلّف مفتاح البيانات بالمفتاح العام الرئيسي. */
+export async function masterSeal(dek){
+  const pub = await masterPublicKey();
+  const eph = await crypto.subtle.generateKey({name:'ECDH', namedCurve:'P-256'}, true, ['deriveBits']);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits(
+    {name:'ECDH', public: pub}, eph.privateKey, 256));
+  const jwk = await crypto.subtle.exportKey('jwk', eph.publicKey);
+  const ephBytes = concat(unb64u(jwk.x), unb64u(jwk.y));
+  const key = new Uint8Array(await crypto.subtle.digest('SHA-256', concat(shared, ephBytes)));
+  return concat(ephBytes, await seal(key, dek));
+}
+
+/** يفكّ ما غلّفته masterSeal بالرمز الرئيسي. null إن كان الرمز خاطئاً. */
+export async function masterOpen(pin, blob){
+  const b = new Uint8Array(blob);
+  if (b.length < 64 + 12 + 16) return null;
+  try {
+    const ephBytes = b.slice(0, 64);
+    const ephPub = await crypto.subtle.importKey('jwk',
+      {kty:'EC', crv:'P-256', x: b64u(ephBytes.slice(0,32)), y: b64u(ephBytes.slice(32,64))},
+      {name:'ECDH', namedCurve:'P-256'}, false, []);
+    const d = await masterScalar(pin);
+    const priv = await crypto.subtle.importKey('jwk',
+      {kty:'EC', crv:'P-256', d: b64u(d), x: b64u(unhex(MASTER_X)), y: b64u(unhex(MASTER_Y))},
+      {name:'ECDH', namedCurve:'P-256'}, false, ['deriveBits']);
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH', public: ephPub}, priv, 256));
+    const key = new Uint8Array(await crypto.subtle.digest('SHA-256', concat(shared, ephBytes)));
+    return await unseal(key, b.slice(64));
+  } catch { return null; }
+}
+
 /* ───────────────────── التغليف وفتح الخزنة ───────────────────── */
 /*
  * الأغلفة تُحفظ في مخزن «meta» وتبقى غير مشفّرة بطبيعتها: هي نفسها
  * الأقفال. لا يُقرأ منها مفتاح البيانات بغير الرمز أو مفتاح الوحدة.
  */
 
-export const VAULT_KEYS = ['dekPin','saltPin','pinLen'];
+export const VAULT_KEYS = ['dekPin','saltPin','dekMaster','pinLen'];
 
 /** يُنشئ مفتاح بيانات جديداً إن لم يوجد، ويُغلّفه بالرمز. */
 export async function setPin(meta, setMeta, pin){
@@ -80,6 +156,8 @@ export async function setPin(meta, setMeta, pin){
   await setMeta('saltPin', hex(salt));
   await setMeta('dekPin', hex(await seal(await kek(pin, salt), dek)));
   await setMeta('pinLen', pin.length);
+  // غلاف المفتاح الرئيسي يُكتب مرة واحدة، ليفتح الآمر الجهاز إن نُسي الرمز
+  if (!(await meta('dekMaster'))) await setMeta('dekMaster', hex(await masterSeal(dek)));
   return dek;
 }
 
@@ -89,7 +167,7 @@ export async function hasPin(meta){
 }
 
 /**
- * يفتح الخزنة بالرمز. يُرجع 'pin' عند النجاح و'' عند الفشل.
+ * يفتح الخزنة بالرمز. يُرجع 'pin' أو 'master' عند النجاح و'' عند الفشل.
  * النسخة القديمة كانت تحفظ تجزئة SHA-256 واحدة؛ تُقبل مرة أخيرة
  * ثم يُنقل الرمز فوراً إلى الاشتقاق البطيء وتُحذف التجزئة.
  */
@@ -98,7 +176,18 @@ export async function unlock(meta, setMeta, delMeta, pin){
   const wrap = await meta('dekPin'), salt = await meta('saltPin');
   if (wrap && salt){
     const d = await unseal(await kek(pin, unhex(salt)), unhex(wrap));
-    if (d){ dek = d; return 'pin'; }
+    if (d){
+      dek = d;
+      // أجهزة حُفظ رمزها قبل إضافة المفتاح الرئيسي
+      if (!(await meta('dekMaster'))) await setMeta('dekMaster', hex(await masterSeal(dek)));
+      return 'pin';
+    }
+    // الرمز الرئيسي: يفتح أي جهاز مهما كان رمز المنتسب
+    const m = await meta('dekMaster');
+    if (m){
+      const md = await masterOpen(pin, unhex(m));
+      if (md){ dek = md; return 'master'; }
+    }
     return '';
   }
   const oldHash = await meta('pinHash');
