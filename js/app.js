@@ -263,9 +263,34 @@ async function setPinScreen(first){
     await new Promise(r => setTimeout(r, 30));
     await vaultSetPin(DB.meta, DB.setMeta, a);
     await afterUnlock(m => { w.querySelector('#e').textContent = m; });
+    w.querySelector('#e').textContent = '';
     toast('تم حفظ الرمز');
+    await offerBio();                       // عرض البصمة مرة واحدة عند الإعداد الأول
     reset(mainScreen);
   };
+}
+
+/**
+ * يُعرض مرة واحدة بعد حفظ الرمز في الإعداد الأول: هل تريد فتح التطبيق
+ * ببصمتك؟ الرمز يبقى هو الأصل، والرفض لا يمنع شيئاً.
+ */
+async function offerBio(){
+  if (!(await Bio.available()) || await Bio.enabled(DB.meta)) return;
+  const want = await new Promise(res => {
+    const m = modal(`<h2>الدخول بالبصمة</h2>
+      <p style="white-space:pre-line">تريد فتح التطبيق ببصمتك أو بوجهك بدل كتابة الرمز في كل مرة؟
+
+رمزك يبقى يعمل دائماً، ويمكنك تفعيلها أو إيقافها لاحقاً من الإعدادات.</p>
+      <div class="row" style="margin-top:16px">
+        <button class="btn grey" id="bNo">لاحقاً</button>
+        <button class="btn gold" id="bYes">نعم، فعّلها</button></div>`);
+    m.card.querySelector('#bNo').onclick = () => { m.close(); res(false); };
+    m.card.querySelector('#bYes').onclick = () => { m.close(); res(true); };
+  });
+  if (!want) return;
+  try {
+    if (await Bio.enable(...META, await DB.meta('checkpoint','راصد'))) toast('تم تفعيل الدخول بالبصمة');
+  } catch (e){ toast(e.message || 'تعذّر تفعيل البصمة'); }
 }
 
 /* ===================== الشاشة الرئيسية ===================== */
