@@ -26,16 +26,29 @@ const app = $('#app');
 let stack = [];
 
 /* ===================== التنقّل ===================== */
-function go(fn, ...args){ stack.push([fn, args]); render(); }
-function back(){ if (stack.length > 1){ stack.pop(); render(); } }
-function reset(fn, ...args){ stack = [[fn, args]]; render(); }
+/**
+ * اتجاه الانتقال: الداخل إلى الأمام يظهر وهو يكبر قليلاً، والراجع
+ * يعود من الخلف. حركة قصيرة (نحو ربع ثانية) فلا تؤخّر العمل، وتُلغى
+ * كلياً لمن اختار تقليل الحركة في إعدادات هاتفه.
+ */
+let navDir = 'in';
+function go(fn, ...args){ navDir = 'in'; stack.push([fn, args]); render(); }
+function back(){ if (stack.length > 1){ navDir = 'out'; stack.pop(); render(); } }
+function reset(fn, ...args){ navDir = 'in'; stack = [[fn, args]]; render(); }
 /** يستبدل الشاشة الحالية، فالرجوع يعود لما قبلها لا إليها. */
-function replaceScreen(fn, ...args){ stack[stack.length - 1] = [fn, args]; render(); }
+function replaceScreen(fn, ...args){ navDir = 'in'; stack[stack.length - 1] = [fn, args]; render(); }
 async function render(){
   const [fn, args] = stack[stack.length - 1];
+  const dir = navDir;
   app.innerHTML = '';
   await fn(...args);
   app.scrollTop = 0;
+  const top = app.firstElementChild;
+  if (top){
+    top.classList.add(dir === 'out' ? 'navOut' : 'navIn');
+    top.addEventListener('animationend', () => top.classList.remove('navIn','navOut'), {once:true});
+  }
+  navDir = 'in';
 }
 
 function screen(title, bodyHtml, color, nav){
@@ -129,10 +142,11 @@ const ICO = {
   truck:`<svg class="ico big" viewBox="0 0 48 48"><path d="M2 2h12v4H6v8H2zM46 2H34v4h8v8h4zM2 46h12v-4H6v-8H2zM46 46H34v-4h8v-8h4z"/><rect x="8" y="17" width="20" height="10" rx="5"/><path d="M29 19h6l5 5v3h-11z"/><rect x="8" y="27" width="32" height="3"/><circle cx="14" cy="33" r="3"/><circle cx="23" cy="33" r="3"/><circle cx="35" cy="33" r="3"/></svg>`,
   quota:`<svg class="ico" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M3 6h26v38H3zm3.4 3.4h19.2v31.2H6.4z"/><path d="M9.4 14h13.2v3H9.4zM9.4 21h13.2v3H9.4zM9.4 28H18v3H9.4z"/><path d="M38 16s8 10.5 8 16.2a8 8 0 0 1-16 0C30 26.5 38 16 38 16z"/></svg>`,
   hist:`<svg class="ico" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M14 4h30v34H14zm3 3v28h24V7z"/><path d="M20 12h8v5h-8zM31 12h7v2h-7zM31 15h7v2h-7zM20 21h8v5h-8zM31 21h7v2h-7zM31 24h7v2h-7zM20 29h8v4h-8zM31 29h7v2h-7z"/><path d="M10 10v34h28v-3H13V10z"/></svg>`,
-  sett:`<svg class="ico" viewBox="0 0 48 48"><path d="M4 11h40v4H4zM4 22h40v4H4zM4 33h40v4H4z"/><circle cx="32" cy="13" r="7"/><circle cx="16" cy="24" r="7"/><circle cx="34" cy="35" r="7"/></svg>`,
+  sett:`<svg class="ico" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.48.48 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.47.47 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.02-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>`,
   star:`<svg class="ico" viewBox="0 0 48 48"><path d="M24 3l6.5 13.5L45 18.5 34.5 29 37 44l-13-7-13 7 2.5-15L3 18.5l14.5-2z"/></svg>`,
   share:`<svg class="ico" viewBox="0 0 48 48"><circle cx="37" cy="10" r="6"/><circle cx="11" cy="24" r="6"/><circle cx="37" cy="38" r="6"/><path d="M15 21l19-9 2 4-19 9zM15 27l19 9-2 4-19-9z"/></svg>`,
   home:`<svg class="ico" viewBox="0 0 48 48"><path d="M24 5 3 24h6v19h12V31h6v12h12V24h6z"/></svg>`,
+  pledge:`<svg class="ico" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M9 3h21l9 9v33H9zm3 3v36h24V14h-7V6z"/><path d="M15 20h18v3H15zM15 27h18v3H15zM15 34h11v3H15z"/></svg>`,
 };
 
 /* ===================== الشريط السفلي ===================== */
@@ -349,7 +363,6 @@ async function mainScreen(){
         <span style="flex:1"></span>
         <button class="ticon" id="bData" aria-label="مشاركة النسخة">${ICO.share}${
           ds ? `<span class="badge">${ds}</span>` : ''}</button>
-        <button class="ticon" id="sh" aria-label="مشاركة صورة الشاشة">&#8679;</button>
       </div>
       <div class="lbl">سيطرة</div>
       <div class="name">${esc(cp)}</div>
@@ -371,9 +384,13 @@ async function mainScreen(){
         <span class="txt"><span class="t">فحص العجلة</span>
         <span class="s">تصوير • تسجيل اللوحة • كشف التكرار</span></span></button>
       <button class="tile quota" id="bQuota">${ICO.quota}
-        <span class="txt"><span class="t">الحصص النفطية والتعهدات</span>
-        <span class="s">${qc ? `حصص: ${q1} • تعهدات: ${q2}` : '◀ سجّل الحصص المقررة والتعهدات'}</span></span>
-        <span class="n">${qc}</span></button>
+        <span class="txt"><span class="t">الحصص النفطية</span>
+        <span class="s">${q1 ? 'حصص مسجّلة في السيطرة' : '◀ سجّل الحصص المقررة'}</span></span>
+        <span class="n">${q1}</span></button>
+      <button class="tile pledge" id="bPledge">${ICO.pledge}
+        <span class="txt"><span class="t">التعهدات</span>
+        <span class="s">${q2 ? 'تعهّدات مصوّرة ومكتوبة' : '◀ تعهّد مصوّر أو مكتوب'}</span></span>
+        <span class="n">${q2}</span></button>
       <button class="tile watch" id="bWatch">${ICO.star}
         <span class="txt"><span class="t">قائمة المتابعة والتوصيات</span>
         <span class="s">${wc ? 'مركبات مطلوب التركيز عليها' : '◀ أضف مركبات يجب التركيز عليها'}</span></span>
@@ -381,12 +398,12 @@ async function mainScreen(){
     </div>
     ${navBar('home')}</div>`);
   app.appendChild(w);
-  w.querySelector('#sh').onclick = () => shareText('الشاشة الرئيسية');
   w.querySelector('#tipX')?.addEventListener('click', async () => {
     await DB.setMeta('hideInstallTip', true); render();
   });
   w.querySelector('#bReg').onclick = () => go(registerScreen);
-  w.querySelector('#bQuota').onclick = () => go(quotaScreen);
+  w.querySelector('#bQuota').onclick = () => go(quotaScreen, 1);
+  w.querySelector('#bPledge').onclick = () => go(quotaScreen, 2);
   w.querySelector('#bSett').onclick = () => go(settingsScreen);
   w.querySelector('#bWatch').onclick = () => go(watchScreen);
   w.querySelector('#bData').onclick = () => go(dataScreen);
@@ -928,7 +945,7 @@ async function watchScreen(){
     ${field('بحث','q')}
     <div class="count" id="cnt"></div>
     <div id="list"></div>
-    <button class="btn watch" id="add" style="margin-top:12px">+ إضافة توصية</button>`, 'var(--watch)');
+    <button class="btn watch" id="add" style="margin-top:12px">+ إضافة توصية</button>`, 'var(--watch-red)');
   const draw = async () => {
     const q = val('q');
     let list = await DB.watches();
@@ -971,7 +988,7 @@ async function watchEditScreen(id, pre = {}){
     <div class="row" style="margin-top:10px">
       ${w ? '<button class="btn red" id="del">حذف</button>' : ''}
       <button class="btn watch" id="save" style="flex:2">حفظ التوصية</button>
-    </div>`, 'var(--watch)');
+    </div>`, 'var(--watch-red)');
   await wirePicker('color','colors',COLORS);
   await wirePicker('carType','car_types',CAR_TYPES);
   onChips('pr', () => {});
@@ -1043,27 +1060,33 @@ async function fillThumbs(){
   }
 }
 
-async function quotaScreen(){
+/**
+ * قائمة الحصص والتعهدات. الدخول من بطاقة «الحصص النفطية» أو
+ * «التعهدات» يفتحها على نوعها وحده، فلا يبحث المنتسب عمّا لا يخصّه.
+ */
+async function quotaScreen(focus = 0){
   const all = await DB.quotas();
   const nQ = all.filter(q => Number(q.kind || 1) === 1).length;
   const nP = all.length - nQ;
-  const body = screen('الحصص النفطية والتعهدات', `
+  const only = Number(focus) || 0;
+  const body = screen(
+    only === 1 ? 'الحصص النفطية' : only === 2 ? 'التعهدات' : 'الحصص النفطية والتعهدات', `
     <div class="stats plain">
-      <div class="stat" style="background:var(--quota)">
-        <b style="color:#fff">${nQ}</b><span style="color:#B2DFDB">حصة نفطية</span></div>
-      <div class="stat" style="background:var(--pledge)">
-        <b style="color:#fff">${nP}</b><span style="color:#D7CCC8">تعهّد</span></div>
+      ${only !== 2 ? `<div class="stat" style="background:var(--quota)">
+        <b style="color:#fff">${nQ}</b><span style="color:#B2DFDB">حصة نفطية</span></div>` : ''}
+      ${only !== 1 ? `<div class="stat" style="background:var(--pledge)">
+        <b style="color:#fff">${nP}</b><span style="color:#D7CCC8">تعهّد</span></div>` : ''}
     </div>
     ${field('بحث: اسم، رقم عجلة، مادة، محطة، جهة...','q')}
-    ${chipRow('kd',[['0','الكل'],['1','الحصص النفطية'],['2','التعهدات']],'0')}
+    ${only ? '' : chipRow('kd',[['0','الكل'],['1','الحصص النفطية'],['2','التعهدات']],'0')}
     <div class="count" id="cnt"></div>
-    <div id="list"></div>`, 'var(--quota)');
+    <div id="list"></div>`, only === 2 ? 'var(--pledge)' : 'var(--quota)');
   // شريط التسجيل ثابت في الأسفل، فلا يُبحث عنه بعد تمرير القائمة
   body.parentElement.appendChild(h(`<div class="bar">
-    <button class="btn sm quota" id="add">حصة نفطية</button>
-    <button class="btn sm pledge" id="addShot">رفع تعهّد مصوّر</button>
-    <button class="btn sm pledge" id="addWrite">كتابة تعهّد</button></div>`));
-  let kd = '0';
+    ${only !== 2 ? '<button class="btn sm quota" id="add">حصة نفطية</button>' : ''}
+    ${only !== 1 ? `<button class="btn sm pledge" id="addShot">رفع تعهّد مصوّر</button>
+    <button class="btn sm pledge" id="addWrite">كتابة تعهّد</button>` : ''}</div>`));
+  let kd = String(only);
   const draw = async () => {
     let list = await DB.quotas();
     if (kd === '1') list = list.filter(q => Number(q.kind || 1) === 1);
@@ -1080,11 +1103,11 @@ async function quotaScreen(){
     $$('#list .item').forEach((el,i) => el.onclick = () => go(quotaEditScreen, list[i].id));
     await fillThumbs();
   };
-  onChips('kd', k => { kd = k; draw(); });
+  if (!only) onChips('kd', k => { kd = k; draw(); });
   $('#q').oninput = draw;
-  $('#add').onclick = () => go(quotaEditScreen, {kind:1});
-  $('#addShot').onclick = () => go(quotaEditScreen, {kind:2});
-  $('#addWrite').onclick = () => go(quotaEditScreen, {kind:3});
+  if ($('#add')) $('#add').onclick = () => go(quotaEditScreen, {kind:1});
+  if ($('#addShot')) $('#addShot').onclick = () => go(quotaEditScreen, {kind:2});
+  if ($('#addWrite')) $('#addWrite').onclick = () => go(quotaEditScreen, {kind:3});
   await draw();
 }
 
@@ -1422,7 +1445,7 @@ async function settingsScreen(){
 ٣) مراعاة الأرقام تبقى وسيلة مساعدة، والمسؤولية في التحقق النهائي تقع على المنتسب.
 ٤) الحفاظ على سرية رمز الدخول مسؤولية المستخدم.</div>
       <hr class="sep">
-      <div class="hint">راصد — نسخة الويب 2.28<br>عدد سجلات العجلات: ${n}</div>
+      <div class="hint">راصد — نسخة الويب 2.29<br>عدد سجلات العجلات: ${n}</div>
     </div>
     <div style="text-align:center;color:var(--primary);font-weight:800;margin:16px 0">
       تم صنع التطبيق وتطويره بواسطة<br>

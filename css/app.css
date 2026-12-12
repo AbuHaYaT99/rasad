@@ -4,7 +4,7 @@
   --accent:#C9A227; --bg:#EEF1EC; --white:#fff;
   --danger:#D50000; --warning:#E65100; --ok:#2E7D32;
   --muted:#5F6368; --ink:#111;
-  --watch:#E65100; --quota:#00796B; --pledge:#4E342E;
+  --watch:#E65100; --watch-red:#8E2F2F; --quota:#00796B; --pledge:#4E342E;
   --tile-name:#4527A0; --tile-history:#5D4037; --tile-settings:#455A64; --tile-data:#1565C0;
   --fs:1;
   --safe-top:env(safe-area-inset-top,0px);
@@ -51,7 +51,10 @@ input,textarea,select{-webkit-user-select:text;user-select:text}
 .tile.reg{background:linear-gradient(135deg,#2D6A4F,#102C20);padding:22px 20px}
 .tile.reg .t{font-size:1.55em}
 .tile.quota{background:var(--quota)}
-.tile.watch{background:var(--watch)}
+.tile.watch{background:var(--watch-red)}
+.tile.pledge{background:var(--pledge)}
+/* عبارة «أضف مركبات…» ترتفع قليلاً عن حافة البطاقة */
+.tile.watch .s{margin-bottom:5px;opacity:.95}
 .tile.data{background:var(--tile-data)}
 .half{display:flex;gap:12px;margin-bottom:14px}
 .half .tile{flex:1;flex-direction:column;justify-content:center;text-align:center;gap:8px;margin:0;min-height:128px}
@@ -110,7 +113,7 @@ label.field .hint{margin:4px 0 0}
 .btn.red{background:#fff;color:var(--danger);border:2px solid var(--danger)}
 .btn.grey{background:#E3E7E4;color:#263238}
 .btn.light{background:#CDE7D6;color:#0B3B26}
-.btn.watch{background:var(--watch)}
+.btn.watch{background:var(--watch-red)}
 .btn.quota{background:var(--quota)}
 .btn.pledge{background:var(--pledge)}
 .bar{display:flex;gap:10px;padding:10px 12px calc(10px + var(--safe-bottom));background:#fff;
@@ -302,4 +305,14 @@ hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
   position:absolute; top:-3px; inset-inline-end:-3px; min-width:18px; height:18px;
   border-radius:9px; background:var(--danger); color:#fff; font-size:.7rem;
   font-weight:800; display:flex; align-items:center; justify-content:center; padding:0 4px;
+}
+
+/* ───────── انتقال الشاشات: عمق لا قفزة ───────── */
+@keyframes navIn  { from{opacity:0; transform:scale(.955)} to{opacity:1; transform:none} }
+@keyframes navOut { from{opacity:0; transform:scale(1.045)} to{opacity:1; transform:none} }
+.navIn { animation:navIn  .24s cubic-bezier(.22,.8,.3,1) both; }
+.navOut{ animation:navOut .22s cubic-bezier(.22,.8,.3,1) both; }
+@media (prefers-reduced-motion:reduce){
+  .navIn,.navOut{ animation:none; }
+  .tile:active{ transform:none; }
 }
