@@ -56,7 +56,7 @@ function screen(title, bodyHtml, color, nav){
     <div class="topbar" ${color ? `style="background:${color}"` : ''}>
       <button id="_back" aria-label="رجوع">&#8594;</button>
       <h1>${esc(title)}</h1>
-      <button id="_share" aria-label="مشاركة">&#8679;</button>
+      <span class="topspacer"></span>
     </div>
     <div class="scroll" id="_body"></div>
     ${nav ? navBar(nav) : ''}
@@ -64,15 +64,8 @@ function screen(title, bodyHtml, color, nav){
   wrap.querySelector('#_body').innerHTML = bodyHtml;
   app.appendChild(wrap);
   wrap.querySelector('#_back').onclick = back;
-  wrap.querySelector('#_share').onclick = () => shareText(title);
   if (nav) wireNav(wrap, nav);
   return wrap.querySelector('#_body');
-}
-
-function shareText(title){
-  const txt = (app.innerText || '').replace(/\n{3,}/g,'\n\n').trim();
-  if (navigator.share) navigator.share({title: 'راصد — ' + title, text: txt}).catch(() => {});
-  else { navigator.clipboard?.writeText(txt); toast('نُسخت الشاشة'); }
 }
 
 /* ===================== عناصر مشتركة ===================== */
@@ -714,16 +707,19 @@ async function alertScreen({v, res, hits, saved, scopeLabel}){
  */
 async function nameCheckScreen(){
   const body = screen('بحث شامل', `
-    <div class="step">١ — اكتب ما تعرفه</div>
-    ${field('اسم، رقم لوحة، لون، مادة…','nm',{ph:'مثال: أحمد علي  أو  44597'})}
-    <div class="step" id="s2">٢ — اختر أين تبحث</div>
-    <div id="kindBox">
-      ${chipRow('kd',[['all','الكل'],['visit','عجلة'],['pledge','تعهّد'],
-                      ['quota','حصة نفطية'],['watch','توصيات']],'all')}
+    <div class="card filters">
+      <div class="step">عمّا تبحث؟ — اسم أو رقم لوحة أو لون أو مادة</div>
+      ${field('','nm',{ph:'مثال: أحمد علي  أو  44597'})}
+      <div class="fsep"></div>
+      <div class="step" id="s2">أين تبحث؟</div>
+      <div id="kindBox">
+        ${chipRow('kd',[['all','الكل'],['visit','عجلة'],['pledge','تعهّد'],
+                        ['quota','حصة نفطية'],['watch','توصيات']],'all')}
+      </div>
+      <div id="rngBox">${chipRow('rng',[['all','السجل الكامل'],['today','اليوم فقط']],'all')}</div>
+      <button class="btn" id="go">🔍 ابحث</button>
     </div>
-    <div id="rngBox">${chipRow('rng',[['all','السجل الكامل'],['today','اليوم فقط']],'all')}</div>
-    <button class="btn" id="go">🔍 ابحث</button>
-    <div id="out" style="margin-top:14px"></div>`, 'var(--tile-name)', 'check');
+    <div id="out"></div>`, 'var(--tile-name)', 'check');
 
   let rng = 'all', kd = 'all';
   const named = () => val('nm').trim().length >= 2;
@@ -856,10 +852,13 @@ function visitItem(v, names){
 /* ===================== سجل العجلات ===================== */
 async function historyScreen(){
   const body = screen('سجل العجلات', `
-    ${chipRow('rng',[['all','السجل الكامل'],['today','اليوم'],['day','يوم محدّد']],'all')}
-    <div id="srcRow"></div>
-    <button class="btn sm grey" id="calBtn" style="margin-bottom:10px">📅 التقويم</button>
-    <div id="calBox" style="display:none"></div>
+    <div class="card filters">
+      <div class="step">المدة</div>
+      ${chipRow('rng',[['all','السجل الكامل'],['today','اليوم'],['day','يوم محدّد']],'all')}
+      <div id="srcRow"></div>
+      <button class="btn sm grey" id="calBtn">📅 التقويم</button>
+      <div id="calBox" style="display:none"></div>
+    </div>
     <div class="count" id="cnt"></div>
     <div id="list"></div>`, 'var(--tile-history)', 'hist');
   let rng = 'all', picked = null, cal = new Date(), src = 'all';
@@ -867,8 +866,8 @@ async function historyScreen(){
   const names = await DB.datasetNames();
   const hasReceived = all.some(v => Number(v.source || 0) > 0);
   if (hasReceived){
-    $('#srcRow').innerHTML = chipRow('src',
-      [['all','الكل'],['mine','نسختي'],['received','النسخ المستلمة']],'all');
+    $('#srcRow').innerHTML = '<div class="fsep"></div><div class="step">المصدر</div>' +
+      chipRow('src', [['all','الكل'],['mine','نسختي'],['received','النسخ المستلمة']],'all');
   }
 
   const refresh = () => {
@@ -883,7 +882,7 @@ async function historyScreen(){
     $('#cnt').textContent = (rng === 'day' && picked ? `يوم ${T.dateOnly(picked)} — ` : '') +
       `عدد السجلات: ${list.length}`;
     $('#list').innerHTML = list.length ? list.map(v => visitItem(v, names)).join('')
-      : '<div class="empty">لا توجد سجلات مطابقة.</div>';
+      : '<div class="empty">لا توجد عجلات في هذه المدة.<br>غيّر المدة أو المصدر من الأعلى، أو ابحث من «بحث شامل».</div>';
     $$('#list .item').forEach((el,i) => el.onclick = () => go(detailScreen, list[i].id));
   };
 
@@ -1476,7 +1475,7 @@ async function settingsScreen(){
 ٣) مراعاة الأرقام تبقى وسيلة مساعدة، والمسؤولية في التحقق النهائي تقع على المنتسب.
 ٤) الحفاظ على سرية رمز الدخول مسؤولية المستخدم.</div>
       <hr class="sep">
-      <div class="hint">راصد — نسخة الويب 2.31<br>عدد سجلات العجلات: ${n}</div>
+      <div class="hint">راصد — نسخة الويب 2.32<br>عدد سجلات العجلات: ${n}</div>
     </div>
     <div style="text-align:center;color:var(--primary);font-weight:800;margin:16px 0">
       تم صنع التطبيق وتطويره بواسطة<br>

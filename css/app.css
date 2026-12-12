@@ -31,6 +31,7 @@ input,textarea,select{-webkit-user-select:text;user-select:text}
   padding:calc(var(--safe-top) + 10px) 10px 12px;position:sticky;top:0;z-index:30;
 }
 .topbar h1{margin:0;flex:1;font-size:1.3em;font-weight:800;text-align:center}
+.topspacer{width:44px;flex:none}
 .topbar button{background:none;border:0;color:#fff;font-size:1.6em;padding:6px 10px;line-height:1;cursor:pointer}
 .scroll{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px;padding-bottom:calc(20px + var(--safe-bottom))}
 
@@ -370,3 +371,13 @@ hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
 .wBox b{ color:var(--watch-red); font-size:1.05em; display:flex; align-items:center; gap:8px; }
 .wBox b .ico{ width:22px; height:22px; fill:var(--watch-red); }
 .wBox p{ margin:7px 0 0; color:#5A1F1F; font-size:.9em; line-height:1.6; text-align:start; }
+
+/* بطاقة التصفية في سجل العجلات والبحث الشامل */
+.filters{ padding:14px; }
+.filters .step{ margin:0 0 4px; }
+.filters .chips{ margin-bottom:0; }
+.filters .btn{ margin-top:12px; }
+.filters .btn.sm{ margin-top:10px; }
+.fsep{ height:1px; background:#E3E8E3; margin:12px 0; }
+#out{ margin-top:12px; }
+.filters .field>span:empty{ display:none; }
