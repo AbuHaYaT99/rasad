@@ -4,7 +4,7 @@
   --accent:#C9A227; --bg:#EEF1EC; --white:#fff;
   --danger:#D50000; --warning:#E65100; --ok:#2E7D32;
   --muted:#5F6368; --ink:#111;
-  --watch:#E65100; --watch-red:#8E2F2F; --quota:#00796B; --pledge:#4E342E;
+  --watch:#E65100; --watch-red:#8E2F2F; --quota:#00796B; --pledge:#3E6E9E; --pledge-soft:#D6E6F3;
   --tile-name:#4527A0; --tile-history:#5D4037; --tile-settings:#455A64; --tile-data:#1565C0;
   --fs:1;
   --safe-top:env(safe-area-inset-top,0px);
@@ -307,12 +307,46 @@ hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
   font-weight:800; display:flex; align-items:center; justify-content:center; padding:0 4px;
 }
 
-/* ───────── انتقال الشاشات: عمق لا قفزة ───────── */
-@keyframes navIn  { from{opacity:0; transform:scale(.955)} to{opacity:1; transform:none} }
-@keyframes navOut { from{opacity:0; transform:scale(1.045)} to{opacity:1; transform:none} }
-.navIn { animation:navIn  .24s cubic-bezier(.22,.8,.3,1) both; }
-.navOut{ animation:navOut .22s cubic-bezier(.22,.8,.3,1) both; }
+/* ───────── بطاقات التسجيل في أعلى القائمة ───────── */
+.acts{ display:flex; gap:10px; margin:8px 0 14px; }
+.act{
+  flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:7px; min-height:94px; padding:12px 8px; border:0; border-radius:18px; cursor:pointer;
+  color:#fff; font-family:inherit; font-size:calc(.92rem * var(--fs)); font-weight:800;
+  box-shadow:0 2px 6px rgba(0,0,0,.16); text-align:center; line-height:1.25;
+}
+.act .ico{ width:28px; height:28px; fill:#fff; flex:0 0 auto; }
+.act:active{ transform:scale(.97); }
+.act.quota{ background:var(--quota); }
+.act.pledge{ background:var(--pledge); }
+
+/* ───────── انتقال الشاشات: اتجاه واضح ───────── */
+/* التقدّم: الشاشة الجديدة تدخل من جهة اليسار (اتجاه القراءة العربية)،
+   والرجوع يعكسها، فيُعرف أين ذهب المنتسب */
+@keyframes navIn  { from{opacity:.25; transform:translateX(-26%)} to{opacity:1; transform:none} }
+@keyframes navOut { from{opacity:.25; transform:translateX(26%)}  to{opacity:1; transform:none} }
+.navIn { animation:navIn  .26s cubic-bezier(.22,.9,.28,1) both; }
+.navOut{ animation:navOut .24s cubic-bezier(.22,.9,.28,1) both; }
 @media (prefers-reduced-motion:reduce){
   .navIn,.navOut{ animation:none; }
   .tile:active{ transform:none; }
 }
+
+/* ───────── عرض الدخول بالبصمة ───────── */
+.bioAsk{ text-align:center; }
+.bioIco{
+  width:86px; height:86px; margin:4px auto 14px; border-radius:50%;
+  background:#D8F3DC; display:flex; align-items:center; justify-content:center;
+}
+.bioIco .ico{ width:46px; height:46px; fill:var(--primary); }
+.bioAsk h2{ margin:0 0 6px; font-size:1.35em; color:var(--primary-dark); }
+.bioAsk p{ margin:0; color:var(--muted); font-size:.95em; }
+.bioList{
+  list-style:none; margin:16px 0 18px; padding:14px; text-align:start;
+  background:#F1F7F2; border:1px solid #CDE6D5; border-radius:16px;
+}
+.bioList li{ position:relative; padding-inline-start:26px; margin-bottom:9px;
+  color:var(--primary-dark); font-size:.95em; line-height:1.5; }
+.bioList li:last-child{ margin-bottom:0; }
+.bioList li::before{ content:'✔'; position:absolute; inset-inline-start:0; color:var(--primary); font-weight:800; }
+.btn.link{ background:none; color:var(--muted); box-shadow:none; font-weight:600; margin-top:2px; }
