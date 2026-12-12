@@ -18,7 +18,10 @@ body{
   font-size:calc(17px * var(--fs)); color:var(--ink);
   -webkit-text-size-adjust:100%;
 }
-#app{min-height:100%;display:flex;flex-direction:column}
+#app{height:100%;display:flex;flex-direction:column;overflow:hidden}
+/* كل شاشة عمود يملأ الارتفاع: المحتوى وحده يتمرّر والشريط السفلي ثابت */
+#app>div{min-height:0}
+.scroll{min-height:0}
 button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
 input,textarea,select{-webkit-user-select:text;user-select:text}
 
@@ -58,12 +61,11 @@ input,textarea,select{-webkit-user-select:text;user-select:text}
 
 /* ======= الرأس في الشاشة الرئيسية ======= */
 .hero{background:linear-gradient(160deg,#2D6A4F,#081C15);color:#fff;text-align:center;
-  padding:calc(var(--safe-top) + 26px) 16px 24px;position:relative}
+  padding:calc(var(--safe-top) + 10px) 12px 24px;position:relative}
 .hero .lbl{font-size:.9em;color:#B7E4C7}
 .hero .name{font-size:2.2em;font-weight:800;margin:2px 0}
 .hero .day{font-size:.85em;color:#E9D8A6}
-.hero .share{position:absolute;inset-inline-end:8px;top:calc(var(--safe-top) + 10px);
-  background:none;border:0;color:#fff;font-size:1.4em;padding:8px;cursor:pointer}
+
 .stats{display:flex;gap:12px;margin:-14px 0 14px}
 .stats.plain{margin-top:0}
 .stat{flex:1;background:#fff;border-radius:18px;padding:14px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.1)}
@@ -254,7 +256,8 @@ hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
 @media print{
   @page{margin:12mm}
   html,body{background:#fff}
-  .topbar,.bar,.noprint,.toast,.modal{display:none !important}
+  .topbar,.bar,.navbar,.noprint,.toast,.modal{display:none !important}
+  html,body,#app{height:auto;overflow:visible}
   .scroll{overflow:visible;padding:0;height:auto}
   .report{border-radius:0;padding:0;box-shadow:none}
   .rrow{page-break-inside:avoid}
@@ -267,3 +270,36 @@ hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
   border:2px solid var(--accent); font-weight:800;
 }
 .btn.bio::before{ content:'☝'; margin-inline-end:8px; font-size:1.2em; }
+
+/* ───────── الشريط السفلي: ثلاث وجهات دائمة ───────── */
+.navbar{
+  display:flex; background:var(--white); padding:6px 4px;
+  padding-bottom:calc(6px + var(--safe-bottom));
+  box-shadow:0 -4px 18px rgba(0,0,0,.10); flex:0 0 auto;
+}
+.navi{
+  flex:1; display:flex; flex-direction:column; align-items:center; gap:3px;
+  background:none; border:0; padding:4px 0; color:var(--muted);
+  font-family:inherit; font-size:calc(.82rem * var(--fs)); cursor:pointer;
+}
+.navi .pill{
+  display:flex; align-items:center; justify-content:center;
+  width:62px; height:32px; border-radius:16px; transition:background .15s;
+}
+.navi .ico{ width:22px; height:22px; fill:currentColor; }
+.navi.on{ color:var(--primary); font-weight:800; }
+.navi.on .pill{ background:rgba(27,67,50,.12); }
+
+/* ───────── أيقونات أعلى الشاشة الرئيسية ───────── */
+.topicons{ display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.ticon{
+  width:40px; height:40px; border:0; border-radius:50%; cursor:pointer;
+  background:rgba(255,255,255,.16); color:#fff; font-size:1.1rem;
+  display:flex; align-items:center; justify-content:center; position:relative;
+}
+.ticon .ico{ width:21px; height:21px; fill:#fff; }
+.ticon .badge{
+  position:absolute; top:-3px; inset-inline-end:-3px; min-width:18px; height:18px;
+  border-radius:9px; background:var(--danger); color:#fff; font-size:.7rem;
+  font-weight:800; display:flex; align-items:center; justify-content:center; padding:0 4px;
+}

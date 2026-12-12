@@ -38,7 +38,7 @@ async function render(){
   app.scrollTop = 0;
 }
 
-function screen(title, bodyHtml, color){
+function screen(title, bodyHtml, color, nav){
   const wrap = h(`<div style="flex:1;display:flex;flex-direction:column;min-height:100%">
     <div class="topbar" ${color ? `style="background:${color}"` : ''}>
       <button id="_back" aria-label="رجوع">&#8594;</button>
@@ -46,11 +46,13 @@ function screen(title, bodyHtml, color){
       <button id="_share" aria-label="مشاركة">&#8679;</button>
     </div>
     <div class="scroll" id="_body"></div>
+    ${nav ? navBar(nav) : ''}
   </div>`);
   wrap.querySelector('#_body').innerHTML = bodyHtml;
   app.appendChild(wrap);
   wrap.querySelector('#_back').onclick = back;
   wrap.querySelector('#_share').onclick = () => shareText(title);
+  if (nav) wireNav(wrap, nav);
   return wrap.querySelector('#_body');
 }
 
@@ -130,7 +132,37 @@ const ICO = {
   sett:`<svg class="ico" viewBox="0 0 48 48"><path d="M4 11h40v4H4zM4 22h40v4H4zM4 33h40v4H4z"/><circle cx="32" cy="13" r="7"/><circle cx="16" cy="24" r="7"/><circle cx="34" cy="35" r="7"/></svg>`,
   star:`<svg class="ico" viewBox="0 0 48 48"><path d="M24 3l6.5 13.5L45 18.5 34.5 29 37 44l-13-7-13 7 2.5-15L3 18.5l14.5-2z"/></svg>`,
   share:`<svg class="ico" viewBox="0 0 48 48"><circle cx="37" cy="10" r="6"/><circle cx="11" cy="24" r="6"/><circle cx="37" cy="38" r="6"/><path d="M15 21l19-9 2 4-19 9zM15 27l19 9-2 4-19-9z"/></svg>`,
+  home:`<svg class="ico" viewBox="0 0 48 48"><path d="M24 5 3 24h6v19h12V31h6v12h12V24h6z"/></svg>`,
 };
+
+/* ===================== الشريط السفلي ===================== */
+/**
+ * ثلاث وجهات دائمة تحت الإبهام: الرئيسية، فحص شامل، السجل. ولكل
+ * واحدة شكلها، والمختارة يحتضنها شكل مملوء فيُعرف مكانها فوراً.
+ */
+const NAV = [
+  {k:'home',  t:'الرئيسية',  i:'home', fn:() => mainScreen},
+  {k:'check', t:'فحص شامل', i:'name', fn:() => nameCheckScreen},
+  {k:'hist',  t:'السجل',    i:'hist', fn:() => historyScreen},
+];
+
+function navBar(active){
+  return `<div class="navbar">${NAV.map(n =>
+    `<button class="navi${n.k === active ? ' on' : ''}" data-nav="${n.k}">
+       <span class="pill">${ICO[n.i]}</span><span class="t">${n.t}</span></button>`).join('')}</div>`;
+}
+
+/** الرئيسية تبقى تحت الجميع، فزر الرجوع يعود إليها لا إلى سلسلة شاشات. */
+function wireNav(root, active){
+  root.querySelectorAll('[data-nav]').forEach(btn => {
+    btn.onclick = () => {
+      const n = NAV.find(x => x.k === btn.dataset.nav);
+      if (!n || n.k === active) return;
+      stack = n.k === 'home' ? [[mainScreen, []]] : [[mainScreen, []], [n.fn(), []]];
+      render();
+    };
+  });
+}
 
 /* ===================== شاشة القفل والإعداد ===================== */
 async function lockScreen(){
@@ -312,7 +344,13 @@ async function mainScreen(){
 
   const w = h(`<div style="flex:1;display:flex;flex-direction:column">
     <div class="hero">
-      <button class="share" id="sh">&#8679;</button>
+      <div class="topicons">
+        <button class="ticon" id="bSett" aria-label="الإعدادات">${ICO.sett}</button>
+        <span style="flex:1"></span>
+        <button class="ticon" id="bData" aria-label="مشاركة النسخة">${ICO.share}${
+          ds ? `<span class="badge">${ds}</span>` : ''}</button>
+        <button class="ticon" id="sh" aria-label="مشاركة صورة الشاشة">&#8679;</button>
+      </div>
       <div class="lbl">سيطرة</div>
       <div class="name">${esc(cp)}</div>
       <div class="day">${esc(T.dateOnly(Date.now()))}</div>
@@ -329,9 +367,6 @@ async function mainScreen(){
         <div class="stat"><b style="color:var(--primary)">${today}</b><span>عجلات اليوم (الكلي ${visits.length})</span></div>
         <div class="stat"><b style="color:var(--danger)">${repeated}</b><span>عجلات متكررة</span></div>
       </div>
-      <button class="tile name" id="bName">${ICO.name}
-        <span class="txt"><span class="t">فحص شامل</span>
-        <span class="s">اكتب الاسم، ثم اختر: عجلة أو تعهّد أو حصة أو توصيات</span></span></button>
       <button class="tile reg" id="bReg">${ICO.truck}
         <span class="txt"><span class="t">فحص العجلة</span>
         <span class="s">تصوير • تسجيل اللوحة • كشف التكرار</span></span></button>
@@ -339,30 +374,23 @@ async function mainScreen(){
         <span class="txt"><span class="t">الحصص النفطية والتعهدات</span>
         <span class="s">${qc ? `حصص: ${q1} • تعهدات: ${q2}` : '◀ سجّل الحصص المقررة والتعهدات'}</span></span>
         <span class="n">${qc}</span></button>
-      <div class="half">
-        <button class="tile hist" id="bHist">${ICO.hist}<span class="t">سجل العجلات</span></button>
-        <button class="tile sett" id="bSett">${ICO.sett}<span class="t">الإعدادات</span></button>
-      </div>
       <button class="tile watch" id="bWatch">${ICO.star}
         <span class="txt"><span class="t">قائمة المتابعة والتوصيات</span>
         <span class="s">${wc ? 'مركبات مطلوب التركيز عليها' : '◀ أضف مركبات يجب التركيز عليها'}</span></span>
         <span class="n">${wc}</span></button>
-      <button class="tile data" id="bData">${ICO.share}
-        <span class="txt"><span class="t">إرسال واستلام البيانات</span>
-        <span class="s">${ds ? `النسخ المستلمة: ${ds}` : 'حفظ نسخة أو استلام نسخة من هاتف آخر'}</span></span></button>
-    </div></div>`);
+    </div>
+    ${navBar('home')}</div>`);
   app.appendChild(w);
   w.querySelector('#sh').onclick = () => shareText('الشاشة الرئيسية');
   w.querySelector('#tipX')?.addEventListener('click', async () => {
     await DB.setMeta('hideInstallTip', true); render();
   });
-  w.querySelector('#bName').onclick = () => go(nameCheckScreen);
   w.querySelector('#bReg').onclick = () => go(registerScreen);
   w.querySelector('#bQuota').onclick = () => go(quotaScreen);
-  w.querySelector('#bHist').onclick = () => go(historyScreen);
   w.querySelector('#bSett').onclick = () => go(settingsScreen);
   w.querySelector('#bWatch').onclick = () => go(watchScreen);
   w.querySelector('#bData').onclick = () => go(dataScreen);
+  wireNav(w, 'home');
 }
 
 /* ===================== فحص العجلة ===================== */
@@ -638,7 +666,7 @@ async function nameCheckScreen(){
     </div>
     <div id="rngBox">${chipRow('rng',[['all','السجل الكامل'],['today','اليوم فقط']],'all')}</div>
     <button class="btn" id="go">🔍 فحص</button>
-    <div id="out" style="margin-top:14px"></div>`, 'var(--tile-name)');
+    <div id="out" style="margin-top:14px"></div>`, 'var(--tile-name)', 'check');
 
   let rng = 'all', kd = 'all';
   const named = () => T.name(val('nm')).length >= 2;
@@ -769,7 +797,7 @@ async function historyScreen(){
     <button class="btn sm grey" id="calBtn" style="margin-bottom:10px">📅 التقويم</button>
     <div id="calBox" style="display:none"></div>
     <div class="count" id="cnt"></div>
-    <div id="list"></div>`, 'var(--tile-history)');
+    <div id="list"></div>`, 'var(--tile-history)', 'hist');
   let rng = 'all', picked = null, cal = new Date(), src = 'all';
   const all = await DB.visits();
   const names = await DB.datasetNames();
@@ -1394,7 +1422,7 @@ async function settingsScreen(){
 ٣) مراعاة الأرقام تبقى وسيلة مساعدة، والمسؤولية في التحقق النهائي تقع على المنتسب.
 ٤) الحفاظ على سرية رمز الدخول مسؤولية المستخدم.</div>
       <hr class="sep">
-      <div class="hint">راصد — نسخة الويب 2.27<br>عدد سجلات العجلات: ${n}</div>
+      <div class="hint">راصد — نسخة الويب 2.28<br>عدد سجلات العجلات: ${n}</div>
     </div>
     <div style="text-align:center;color:var(--primary);font-weight:800;margin:16px 0">
       تم صنع التطبيق وتطويره بواسطة<br>
