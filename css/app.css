@@ -350,3 +350,23 @@ hr.sep{border:0;border-top:1px solid #DDE3DF;margin:14px 0}
 .bioList li:last-child{ margin-bottom:0; }
 .bioList li::before{ content:'✔'; position:absolute; inset-inline-start:0; color:var(--primary); font-weight:800; }
 .btn.link{ background:none; color:var(--muted); box-shadow:none; font-weight:600; margin-top:2px; }
+
+/* نسيت رمز الدخول: طريق الرمز الاحتياطي + تحذير من أي إجراء متسرّع */
+.forgotAsk .bioIco{ width:60px; height:60px; margin-bottom:2px; }
+.forgotAsk .bioIco .ico{ width:34px; height:34px; }
+.warnIco{ background:#FFF2D9; }
+.warnIco .ico{ fill:#8A6400; }
+.fBox{
+  margin-top:14px; padding:12px 13px; border-radius:16px; text-align:start;
+  background:#F7F3E8; border:1px solid #E6D5A8;
+}
+.fBox b{ color:#6B4E00; font-size:1.05em; }
+.fWho{ margin-top:5px; color:var(--primary-dark); line-height:1.55; font-size:.95em; }
+.fHow{ margin-top:8px; color:var(--muted); font-size:.9em; line-height:1.6; }
+.wBox{
+  margin-top:10px; padding:12px 13px; border-radius:16px; text-align:start;
+  background:#FBEAEA; border:1px solid #E2B4B4;
+}
+.wBox b{ color:var(--watch-red); font-size:1.05em; display:flex; align-items:center; gap:8px; }
+.wBox b .ico{ width:22px; height:22px; fill:var(--watch-red); }
+.wBox p{ margin:7px 0 0; color:#5A1F1F; font-size:.9em; line-height:1.6; text-align:start; }
