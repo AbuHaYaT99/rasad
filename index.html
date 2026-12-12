@@ -12,6 +12,10 @@
 <meta name="apple-mobile-web-app-title" content="راصد" />
 <link rel="apple-touch-icon" href="icons/icon-180.png" />
 <link rel="icon" href="icons/icon-192.png" />
+<!-- سياسة أمان المحتوى: لا شيء يُحمَّل أو يُنفَّذ من خارج هذا التطبيق،
+     ولا يُنفَّذ أي نص برمجي داخل البيانات المستلمة. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'" />
+<meta name="referrer" content="no-referrer" />
 <link rel="stylesheet" href="css/app.css" />
 </head>
 <body>
