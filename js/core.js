@@ -167,7 +167,9 @@ export const DB = {
     // مفتاح غير معرّف يعني سجلاً جديداً: يُحذف ليولّده المتصفح بنفسه
     const o = Object.assign({}, obj);
     if (o.id === undefined || o.id === null) delete o.id;
-    return await req((await tx(store, 'readwrite')).put(await sealRow(store, o)));
+    // يُشفَّر الصف قبل فتح المعاملة: سفاري يغلق المعاملة إن انتظرت التشفير داخلها
+    const row = await sealRow(store, o);
+    return await req((await tx(store, 'readwrite')).put(row));
   },
   async del(store, id){ return await req((await tx(store, 'readwrite')).delete(id)); },
   async clear(store){ return await req((await tx(store, 'readwrite')).clear()); },
@@ -210,7 +212,8 @@ export const DB = {
       const rows = (await req((await tx(store)).getAll())) || [];
       for (const r of rows){
         if (r.e) continue;
-        await req((await tx(store, 'readwrite')).put(await sealRow(store, r)));
+        const row = await sealRow(store, r);
+        await req((await tx(store, 'readwrite')).put(row));
         done++; onProgress(done);
       }
     }
